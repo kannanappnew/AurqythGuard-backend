@@ -277,6 +277,76 @@ public sealed class PostgresTenantIsolationTests
     }
 
     [Fact]
+    public async Task Platform_security_ledger_is_platform_readable_but_append_only()
+    {
+        var setupConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        var appConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        var workerConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__NotificationWorker");
+        var platformConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Platform");
+        if (string.IsNullOrWhiteSpace(appConnectionString))
+            return;
+        Assert.False(string.IsNullOrWhiteSpace(setupConnectionString));
+        Assert.False(string.IsNullOrWhiteSpace(workerConnectionString));
+        Assert.False(string.IsNullOrWhiteSpace(platformConnectionString));
+
+        var id = Guid.NewGuid();
+        try
+        {
+            await using (var setup = new NpgsqlConnection(setupConnectionString))
+            {
+                await setup.OpenAsync();
+                await using var insert = new NpgsqlCommand("""
+                    INSERT INTO public.platform_security_events
+                      (id, created_at, updated_at, version, event_type, outcome, severity, source, correlation_id, details_json)
+                    VALUES
+                      (@id, now(), now(), 1, 'integration_security_event', 'Success', 'Info', 'test', 'trace-test', '{"test":true}'::jsonb)
+                    """, setup);
+                insert.Parameters.AddWithValue("id", id);
+                await insert.ExecuteNonQueryAsync();
+            }
+
+            await AssertTableAccessDenied(appConnectionString, "public.platform_security_events");
+            await AssertTableAccessDenied(workerConnectionString!, "public.platform_security_events");
+
+            await using (var platform = new NpgsqlConnection(platformConnectionString))
+            {
+                await platform.OpenAsync();
+                await using (var read = new NpgsqlCommand(
+                    "SELECT count(*) FROM public.platform_security_events WHERE id = @id", platform))
+                {
+                    read.Parameters.AddWithValue("id", id);
+                    Assert.Equal(1L, (long)(await read.ExecuteScalarAsync())!);
+                }
+
+                await using (var update = new NpgsqlCommand(
+                    "UPDATE public.platform_security_events SET severity = 'Critical' WHERE id = @id", platform))
+                {
+                    update.Parameters.AddWithValue("id", id);
+                    var updateError = await Assert.ThrowsAsync<PostgresException>(() => update.ExecuteNonQueryAsync());
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, updateError.SqlState);
+                }
+
+                await using (var delete = new NpgsqlCommand(
+                    "DELETE FROM public.platform_security_events WHERE id = @id", platform))
+                {
+                    delete.Parameters.AddWithValue("id", id);
+                    var deleteError = await Assert.ThrowsAsync<PostgresException>(() => delete.ExecuteNonQueryAsync());
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, deleteError.SqlState);
+                }
+            }
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlConnection(setupConnectionString);
+            await cleanup.OpenAsync();
+            await using var delete = new NpgsqlCommand(
+                "DELETE FROM public.platform_security_events WHERE id = @id", cleanup);
+            delete.Parameters.AddWithValue("id", id);
+            await delete.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
     public async Task Runtime_roles_cannot_access_tables_outside_their_granted_scope()
     {
         var appConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
