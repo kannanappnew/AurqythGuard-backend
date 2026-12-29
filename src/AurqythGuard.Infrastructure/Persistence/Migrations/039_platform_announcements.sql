@@ -63,15 +63,20 @@ CREATE POLICY platform_announcement_ack_platform_read ON public.platform_announc
 DROP POLICY IF EXISTS platform_announcement_ack_tenant_read ON public.platform_announcement_acknowledgements;
 CREATE POLICY platform_announcement_ack_tenant_read ON public.platform_announcement_acknowledgements
     FOR SELECT TO aurqythguard_app
-    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid AND user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
 
 DROP POLICY IF EXISTS platform_announcement_ack_tenant_insert ON public.platform_announcement_acknowledgements;
 CREATE POLICY platform_announcement_ack_tenant_insert ON public.platform_announcement_acknowledgements
     FOR INSERT TO aurqythguard_app
-    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    WITH CHECK (
+        tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+        AND user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
+        AND EXISTS (SELECT 1 FROM public.platform_announcements a WHERE a.id = announcement_id)
+    );
 
 GRANT SELECT ON TABLE public.platform_announcements TO aurqythguard_app;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.platform_announcements TO aurqythguard_platform;
-GRANT SELECT, INSERT ON TABLE public.platform_announcement_acknowledgements TO aurqythguard_app, aurqythguard_platform;
+GRANT SELECT, INSERT ON TABLE public.platform_announcement_acknowledgements TO aurqythguard_app;
+GRANT SELECT ON TABLE public.platform_announcement_acknowledgements TO aurqythguard_platform;
 REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.platform_announcements, public.platform_announcement_acknowledgements
     FROM aurqythguard_app, aurqythguard_platform;
