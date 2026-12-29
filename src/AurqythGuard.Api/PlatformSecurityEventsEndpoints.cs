@@ -13,7 +13,7 @@ public static class PlatformSecurityEventsEndpoints
         return app;
     }
 
-    private static (DateTimeOffset Start, DateTimeOffset End)? Range(
+    private static (DateTimeOffset Start, DateTimeOffset End) Range(
         DateTimeOffset? from, DateTimeOffset? to, out IResult? error)
     {
         var now = DateTimeOffset.UtcNow;
@@ -23,7 +23,7 @@ public static class PlatformSecurityEventsEndpoints
         {
             error = Results.BadRequest(new { code = "invalid_date_range",
                 message = "Security event range must be ordered, no longer than 90 days and cannot be in the future." });
-            return null;
+            return default;
         }
         error = null;
         return (start, end);
@@ -48,7 +48,7 @@ public static class PlatformSecurityEventsEndpoints
         var number = Math.Clamp(page ?? 1, 1, 100000);
         var size = Math.Clamp(pageSize ?? 50, 1, 100);
         var query = db.PlatformSecurityEvents.AsNoTracking()
-            .Where(x => x.CreatedAt >= range!.Value.Start && x.CreatedAt <= range.Value.End);
+            .Where(x => x.CreatedAt >= range.Start && x.CreatedAt <= range.End);
         if (!string.IsNullOrWhiteSpace(eventType)) query = query.Where(x => x.EventType == eventType.Trim());
         if (!string.IsNullOrWhiteSpace(outcome)) query = query.Where(x => x.Outcome == outcome.Trim());
         if (!string.IsNullOrWhiteSpace(severity)) query = query.Where(x => x.Severity == severity.Trim());
@@ -64,7 +64,7 @@ public static class PlatformSecurityEventsEndpoints
                 x.Id, x.EventType, x.Outcome, x.Severity, x.Source, x.TenantId, x.UserId,
                 x.EntraTenantId, x.EntraObjectId, x.CorrelationId, x.DetailsJson, x.CreatedAt
             }).ToListAsync(ct);
-        return Results.Ok(new { from = range.Value.Start, to = range.Value.End, page = number, pageSize = size, total, items });
+        return Results.Ok(new { from = range.Start, to = range.Value.End, page = number, pageSize = size, total, items });
     }
 
     private static async Task<IResult> Summary(
