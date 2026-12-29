@@ -33,12 +33,9 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
             return;
         }
 
-        // Apply tenant scope before the first tenant-owned query; the interceptor reapplies it on each connection open.
-        await tenantContext.ApplyAsync(db, tenantId, context.RequestAborted);
-
-        // Every application access token must carry the current per-user security stamp.
-        // This makes password resets, MFA changes, suspension and termination effective
-        // immediately instead of waiting for the JWT expiry.
+        // Resolve authenticated ownership before opening the tenant database connection.
+        // The connection interceptor reapplies both values on every connection open,
+        // allowing row-level policies to scope acknowledgement state to this user.
         var userIdClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? context.User.FindFirstValue("sub");
         var suppliedStamp = context.User.FindFirstValue("security_stamp");
@@ -48,6 +45,8 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
                 "The access token is no longer valid. Sign in again.");
             return;
         }
+        tenantContext.SetUser(userId);
+        await tenantContext.ApplyAsync(db, tenantId, context.RequestAborted);
 
         var currentStamp = await (
             from user in db.Users.AsNoTracking()
