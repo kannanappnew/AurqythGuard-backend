@@ -91,6 +91,7 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 The platform security ledger records the authentication events instrumented in the API:
 
 - Password login success/denial, including failed password verification, MFA verification denial, provider-policy denial and locked-account denial.
+- Customer and employee refresh-token rotation, refresh denials and inactive/reused-token family revocation.
 - Entra login success/denial, including claim validation, identity binding, user lookup and provider-policy failures.
 - MFA enrollment started, successful MFA enablement, invalid enrollment verification, MFA disable success/denial and recovery-code regeneration success/denial.
 - Password-reset token resolution/validation failures and successful reset completion, including the number of sessions revoked.
