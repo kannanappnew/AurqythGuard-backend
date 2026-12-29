@@ -1,7 +1,7 @@
 name: Backend CI
 on:
   push:
-    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger, feature/razorpay-payment-gateway, feature/mobile-admin-branch-scope]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger, feature/razorpay-payment-gateway, feature/mobile-admin-branch-scope, chore/razorpay-server-config-mainline]
   pull_request:
     branches: [main, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger]
   workflow_dispatch:
@@ -343,6 +343,9 @@ jobs:
           ForwardedHeaders__KnownProxies__0: 127.0.0.1
           Notifications__WebhookUrl: https://notify.example.test
           Notifications__WebhookSecret: ci-only-webhook-secret-with-more-than-32-bytes
+          Razorpay__KeyId: rzp_test_ci_key
+          Razorpay__KeySecret: ci-only-razorpay-key-secret
+          Razorpay__WebhookSecret: ci-only-razorpay-webhook-secret
           Documents__Provider: azure
           Documents__Azure__ServiceUri: https://ciaccount.blob.core.windows.net
           Documents__Azure__Container: employee-documents
