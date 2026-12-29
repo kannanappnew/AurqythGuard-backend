@@ -29,7 +29,7 @@ public sealed class PlatformSecurityEventWriter(
             "api" => "api",
             _ => "unknown"
         };
-        var userAgent = context.Request.Headers.UserAgent.ToString();
+        var userAgent = context.Request.Headers["User-Agent"].ToString();
         if (userAgent.Length > 512) userAgent = userAgent[..512];
 
         try
