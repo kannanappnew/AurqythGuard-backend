@@ -151,6 +151,13 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("IntegrityMismatch", await custodyAfterTamper.Content.ReadAsStringAsync());
             }
 
+            await using (var mismatchCheck = new AppDbContext(setupOptions))
+            {
+                var evidence = await mismatchCheck.InvestigationEvidenceRecords.IgnoreQueryFilters()
+                    .SingleAsync(x => x.EntryId == evidenceEntryId && x.InvestigationId == investigation.Id);
+                Assert.Equal("IntegrityMismatch", evidence.IntegrityStatus);
+            }
+
             using (var cleanEvidenceForm = new MultipartFormDataContent())
             {
                 var cleanFile = new ByteArrayContent(pdf);
@@ -208,6 +215,7 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("Attendance investigation", queueBody);
                 Assert.Contains("The recorded attendance entry conflicts", queueBody);
                 Assert.Contains(hrReviewEvidenceId.ToString(), queueBody);
+                Assert.Contains("IntegrityMismatch", queueBody);
             }
 
             // The person who made the recommendation never sees it in their own HR review queue.
