@@ -226,6 +226,13 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Equal(pdf, await hrEvidence.Content.ReadAsByteArrayAsync());
             }
 
+            using (var tamperedHrEvidence = await hrClient.GetAsync(
+                $"/api/v1/support/investigation-decisions/{decisionId}/evidence/{evidenceEntryId}"))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, tamperedHrEvidence.StatusCode);
+                Assert.Contains("evidence_integrity_mismatch", await tamperedHrEvidence.Content.ReadAsStringAsync());
+            }
+
             using (var hrCustody = await investigatorClient.GetAsync(
                 $"/api/v1/support/investigations/{investigation.Id}/evidence/{hrReviewEvidenceId}/custody"))
             {
@@ -247,6 +254,19 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.True(hrReview.StatusCode == HttpStatusCode.OK,
                     $"HR-only review returned {(int)hrReview.StatusCode}: {reviewBody}");
                 Assert.Contains("Accepted", reviewBody);
+            }
+
+            using (var repeatReview = await hrClient.PostAsJsonAsync(
+                $"/api/v1/support/investigation-decisions/{decisionId}/review",
+                new { decision = "Rejected", note = "A second review is not allowed." }))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, repeatReview.StatusCode);
+            }
+
+            using (var noLongerPending = await hrClient.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            {
+                Assert.Equal(HttpStatusCode.OK, noLongerPending.StatusCode);
+                Assert.Contains("\"total\":0", await noLongerPending.Content.ReadAsStringAsync());
             }
 
             using (var detail = await investigatorClient.GetAsync($"/api/v1/support/investigations/{investigation.Id}"))
