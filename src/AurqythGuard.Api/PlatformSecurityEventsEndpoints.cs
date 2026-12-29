@@ -64,7 +64,7 @@ public static class PlatformSecurityEventsEndpoints
                 x.Id, x.EventType, x.Outcome, x.Severity, x.Source, x.TenantId, x.UserId,
                 x.EntraTenantId, x.EntraObjectId, x.CorrelationId, x.DetailsJson, x.CreatedAt
             }).ToListAsync(ct);
-        return Results.Ok(new { from = range.Start, to = range.Value.End, page = number, pageSize = size, total, items });
+        return Results.Ok(new { from = range.Start, to = range.End, page = number, pageSize = size, total, items });
     }
 
     private static async Task<IResult> Summary(
@@ -76,7 +76,7 @@ public static class PlatformSecurityEventsEndpoints
         var range = Range(from, to, out var error);
         if (error is not null) return error;
         var query = db.PlatformSecurityEvents.AsNoTracking()
-            .Where(x => x.CreatedAt >= range!.Value.Start && x.CreatedAt <= range.Value.End);
+            .Where(x => x.CreatedAt >= range!.Value.Start && x.CreatedAt <= range.End);
         var total = await query.CountAsync(ct);
         var denied = await query.CountAsync(x => x.Outcome == "Denied", ct);
         var failures = await query.CountAsync(x => x.Outcome == "Failure", ct);
@@ -93,7 +93,7 @@ public static class PlatformSecurityEventsEndpoints
             .OrderBy(x => x.date).ToListAsync(ct);
         return Results.Ok(new
         {
-            from = range.Value.Start, to = range.Value.End, total, denied, failures, critical,
+            from = range.Start, to = range.End, total, denied, failures, critical,
             affectedTenants = tenants, byType, byOutcome, daily
         });
     }
