@@ -16,7 +16,7 @@ public static class InvestigationDecisionEndpoints
         api.MapPost("/support/investigations/{investigationId:guid}/decisions", CreateDecision)
             .RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigation-decisions/{decisionId:guid}/review", ReviewDecision)
-            .RequireAuthorization("permission:support.investigate", "permission:hr.manage");
+            .RequireAuthorization("permission:hr.manage");
         return app;
     }
 
