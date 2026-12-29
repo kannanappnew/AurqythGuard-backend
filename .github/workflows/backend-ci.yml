@@ -344,7 +344,7 @@ jobs:
           Notifications__WebhookUrl: https://notify.example.test
           Notifications__WebhookSecret: ci-only-webhook-secret-with-more-than-32-bytes
           Documents__Provider: azure
-          Documents__Azure__ConnectionString: DefaultEndpointsProtocol=https;AccountName=ciaccount;AccountKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==;EndpointSuffix=core.windows.net
+          Documents__Azure__ServiceUri: https://ciaccount.blob.core.windows.net
           Documents__Azure__Container: employee-documents
           Documents__MalwareScan__Host: clamav
           Documents__MalwareScan__Port: "3310"
