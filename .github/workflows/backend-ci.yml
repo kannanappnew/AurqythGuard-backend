@@ -381,10 +381,10 @@ jobs:
           test -f "$migration"
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
 
-          ticket_identity_check=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_constraint WHERE conrelid='public.support_tickets'::regclass AND conname='ck_support_ticket_requester_identity'")
-          message_identity_check=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_constraint WHERE conrelid='public.support_ticket_messages'::regclass AND conname='ck_support_message_author_identity'")
-          test "$ticket_identity_check" = "1"
-          test "$message_identity_check" = "1"
+          ticket_identity_check=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_constraint WHERE conrelid='public.support_tickets'::regclass AND conname IN ('ck_support_ticket_requester_identity','ck_support_ticket_customer_has_no_employee')")
+          message_identity_check=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_constraint WHERE conrelid='public.support_ticket_messages'::regclass AND conname IN ('ck_support_message_author_identity','ck_support_message_customer_not_internal')")
+          test "$ticket_identity_check" = "2"
+          test "$message_identity_check" = "2"
 
           invalid_tickets=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM support_tickets WHERE num_nonnulls(requester_user_id, requester_customer_id) <> 1")
           invalid_messages=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM support_ticket_messages WHERE num_nonnulls(author_user_id, author_customer_id) <> 1")
