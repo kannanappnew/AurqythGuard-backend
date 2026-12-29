@@ -87,9 +87,9 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
             }
 
             using var investigatorClient = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
-                "support.investigate", "hr.manage", "branch.access.all");
+                "support.investigate", "branch.access.all");
             using var hrClient = CreateClientFor(hrReviewer, tenant.Id, hrEmployee.Id,
-                "hr.manage", "branch.access.all");
+                "investigation.decisions.review", "branch.access.all");
 
             var pdf = Encoding.ASCII.GetBytes("%PDF-1.7\nAurqythGuard investigation evidence\n%%EOF");
             using (var form = new MultipartFormDataContent())
@@ -219,7 +219,8 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
             }
 
             // The person who made the recommendation never sees it in their own HR review queue.
-            using (var selfQueue = await investigatorClient.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            using var investigatorWithReviewPermission = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id, "support.investigate", "investigation.decisions.review", "branch.access.all");
+            using (var selfQueue = await investigatorWithReviewPermission.GetAsync("/api/v1/support/investigation-decisions/pending"))
             {
                 Assert.Equal(HttpStatusCode.OK, selfQueue.StatusCode);
                 Assert.Contains("\"total\":0", await selfQueue.Content.ReadAsStringAsync());
@@ -248,12 +249,12 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("Downloaded", await hrCustody.Content.ReadAsStringAsync());
             }
 
-            using var investigatorWithoutHr = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
+            using var investigatorWithoutReviewPermission = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
                 "support.investigate", "branch.access.all");
-            using (var forbiddenQueue = await investigatorWithoutHr.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            using (var forbiddenQueue = await investigatorWithoutReviewPermission.GetAsync("/api/v1/support/investigation-decisions/pending"))
                 Assert.Equal(HttpStatusCode.Forbidden, forbiddenQueue.StatusCode);
 
-            // The HR reviewer intentionally has hr.manage but no support.investigate claim.
+            // The HR reviewer intentionally has only the dedicated investigation decision review permission, not support.investigate or hr.manage.
             using (var hrReview = await hrClient.PostAsJsonAsync(
                 $"/api/v1/support/investigation-decisions/{decisionId}/review",
                 new { decision = "Accepted", note = "Independent HR reviewer validated the evidence and proportional next step." }))
