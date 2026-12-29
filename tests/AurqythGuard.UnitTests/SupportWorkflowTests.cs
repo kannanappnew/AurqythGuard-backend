@@ -19,12 +19,18 @@ public sealed class SupportWorkflowTests
         var assignedBranchId = Guid.NewGuid();
         var customerId = Guid.NewGuid();
 
-        var ticket = new SupportTicket(tenantId, assignedBranchId, customerId, null,
+        var ticket = new SupportTicket(tenantId, assignedBranchId, customerId,
             "Question about a visit", "Please confirm the scheduled visit.", "Visit", "Normal");
 
-        Assert.Equal(customerId, ticket.RequesterUserId);
+        Assert.Null(ticket.RequesterUserId);
+        Assert.Equal(customerId, ticket.RequesterCustomerId);
         Assert.Null(ticket.RequesterEmployeeId);
         Assert.Equal(assignedBranchId, ticket.BranchId);
+
+        var reply = SupportTicketMessage.ForCustomer(tenantId, ticket.Id, customerId, "Thank you for the update.");
+        Assert.Null(reply.AuthorUserId);
+        Assert.Equal(customerId, reply.AuthorCustomerId);
+        Assert.False(reply.IsInternal);
     }
 
     [Fact]
