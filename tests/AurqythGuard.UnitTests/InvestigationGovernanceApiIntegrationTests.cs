@@ -58,6 +58,7 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
         var investigation = new SupportInvestigation(tenant.Id, branch.Id, ticket.Id, investigator.Id,
             "Attendance investigation", "Review the supporting evidence and record an employee-linked finding.");
         Guid evidenceEntryId = Guid.Empty;
+        Guid hrReviewEvidenceId = Guid.Empty;
         string? evidenceStorageKey = null;
 
         var setupOptions = new DbContextOptionsBuilder<AppDbContext>()
@@ -150,6 +151,21 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("IntegrityMismatch", await custodyAfterTamper.Content.ReadAsStringAsync());
             }
 
+            using (var cleanEvidenceForm = new MultipartFormDataContent())
+            {
+                var cleanFile = new ByteArrayContent(pdf);
+                cleanFile.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+                cleanEvidenceForm.Add(cleanFile, "file", "hr-review-evidence.pdf");
+                cleanEvidenceForm.Add(new StringContent("Separate verified evidence for the independent HR review."), "description");
+                using var cleanUpload = await investigatorClient.PostAsync(
+                    $"/api/v1/support/investigations/{investigation.Id}/evidence", cleanEvidenceForm);
+                var cleanUploadBody = await cleanUpload.Content.ReadAsStringAsync();
+                Assert.True(cleanUpload.StatusCode == HttpStatusCode.Created,
+                    $"Verified HR-review evidence upload returned {(int)cleanUpload.StatusCode}: {cleanUploadBody}");
+                using var cleanUploadJson = System.Text.Json.JsonDocument.Parse(cleanUploadBody);
+                hrReviewEvidenceId = cleanUploadJson.RootElement.GetProperty("id").GetGuid();
+            }
+
             using var findingResponse = await investigatorClient.PostAsJsonAsync(
                 $"/api/v1/support/investigations/{investigation.Id}/entries",
                 new { entryType = "Finding", body = "The recorded attendance entry conflicts with the approved shift record.", subjectEmployeeId = subject.Id });
@@ -191,6 +207,30 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains(decisionId.ToString(), queueBody);
                 Assert.Contains("Attendance investigation", queueBody);
                 Assert.Contains("The recorded attendance entry conflicts", queueBody);
+                Assert.Contains(hrReviewEvidenceId.ToString(), queueBody);
+            }
+
+            // The person who made the recommendation never sees it in their own HR review queue.
+            using (var selfQueue = await investigatorClient.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            {
+                Assert.Equal(HttpStatusCode.OK, selfQueue.StatusCode);
+                Assert.Contains("\"total\":0", await selfQueue.Content.ReadAsStringAsync());
+            }
+
+            using (var hrEvidence = await hrClient.GetAsync(
+                $"/api/v1/support/investigation-decisions/{decisionId}/evidence/{hrReviewEvidenceId}"))
+            {
+                Assert.Equal(HttpStatusCode.OK, hrEvidence.StatusCode);
+                Assert.True(hrEvidence.Headers.CacheControl?.Private == true);
+                Assert.True(hrEvidence.Headers.CacheControl?.NoStore == true);
+                Assert.Equal(pdf, await hrEvidence.Content.ReadAsByteArrayAsync());
+            }
+
+            using (var hrCustody = await investigatorClient.GetAsync(
+                $"/api/v1/support/investigations/{investigation.Id}/evidence/{hrReviewEvidenceId}/custody"))
+            {
+                Assert.Equal(HttpStatusCode.OK, hrCustody.StatusCode);
+                Assert.Contains("Downloaded", await hrCustody.Content.ReadAsStringAsync());
             }
 
             using var investigatorWithoutHr = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
