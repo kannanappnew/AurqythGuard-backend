@@ -54,13 +54,13 @@ public static class InvestigationDecisionEndpoints
             select new
             {
                 decision.Id,
-                investigationId = investigation.Id,
+                InvestigationId = investigation.Id,
                 investigation.Title,
                 investigation.BranchId,
-                employeeId = employee.Id,
-                employeeName = employee.FirstName + " " + employee.LastName,
+                EmployeeId = employee.Id,
+                EmployeeName = employee.FirstName + " " + employee.LastName,
                 decision.FindingEntryId,
-                findingBody = finding.Body,
+                FindingBody = finding.Body,
                 decision.Recommendation,
                 decision.Rationale,
                 decision.RecommendedByUserId,
