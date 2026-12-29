@@ -976,7 +976,8 @@ public static class Endpoints
             return Results.Ok(new
             {
                 id = customer.Id,
-                userId = customer.Id,
+                userId = (Guid?)null,
+                customerId = customer.Id,
                 displayName = customer.FullName,
                 email = customer.Email ?? "",
                 role = "Customer",
