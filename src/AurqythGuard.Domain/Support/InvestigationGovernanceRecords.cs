@@ -47,6 +47,13 @@ public sealed class InvestigationEvidenceRecord : Entity
     public long SizeBytes { get; private set; }
     public string? Sha256 { get; private set; }
     public string IntegrityStatus { get; private set; } = "Verified";
+
+    public void MarkIntegrityMismatch()
+    {
+        if (IntegrityStatus != "Verified") return;
+        IntegrityStatus = "IntegrityMismatch";
+        Touch();
+    }
 }
 
 public sealed class InvestigationEvidenceCustody : Entity
