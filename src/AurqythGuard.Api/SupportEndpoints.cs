@@ -367,7 +367,7 @@ public static class SupportEndpoints
         AppDbContext db, ICurrentActor actor, HttpContext http, IEmployeeDocumentStorage storage,
         AuditWriter audit, CancellationToken ct)
     {
-        if (actor.TenantId is null) return Results.Forbid();
+        if (actor.TenantId is not Guid actorTenantId || actor.UserId is not Guid actorUserId) return Results.Forbid();
         var investigation = await db.SupportInvestigations.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == investigationId && x.TenantId == actor.TenantId, ct);
         if (investigation is null) return Results.NotFound();
@@ -393,7 +393,7 @@ public static class SupportEndpoints
             if (record.SizeBytes != bytes.LongLength || !CryptographicOperations.FixedTimeEquals(actual, expected))
             {
                 db.InvestigationEvidenceCustody.Add(new AurqythGuard.Domain.Support.InvestigationEvidenceCustody(
-                    investigation.TenantId, investigation.Id, entry.Id, actor.UserId.Value, "IntegrityMismatch", http.TraceIdentifier));
+                    investigation.TenantId, investigation.Id, entry.Id, actorUserId, "IntegrityMismatch", http.TraceIdentifier));
                 await db.SaveChangesAsync(ct);
                 await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.evidence_integrity_mismatch",
                     "support_investigation_entry", entry.Id.ToString(), http.TraceIdentifier, ct);
