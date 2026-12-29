@@ -807,7 +807,8 @@ public static class Endpoints
     }
 
     private static async Task<IResult> Refresh(RefreshRequest request, AppDbContext db, ITokenService tokens,
-        SessionService sessions, JwtOptions jwt, ITenantContext tenantContext, HttpContext context, CancellationToken ct)
+        SessionService sessions, JwtOptions jwt, ITenantContext tenantContext,
+        PlatformSecurityEventWriter securityEvents, HttpContext context, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var customerRefreshToken = context.Request.Cookies[CustomerRefreshCookieName];
@@ -815,11 +816,21 @@ public static class Endpoints
         {
             var hash = SessionService.Hash(customerRefreshToken);
             var customerTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_customer_refresh_tenant({hash}) AS \"Value\"").SingleOrDefaultAsync(ct);
-            if(customerTenantId is null)return Results.Unauthorized();
+            if(customerTenantId is null)
+            {
+                await securityEvents.WriteAsync("customer_refresh_denied", "Denied", "Warning", "customer_refresh",
+                    null, null, null, null, context.TraceIdentifier, "{\"stage\":\"tenant_resolution\"}", ct);
+                return Results.Unauthorized();
+            }
             await tenantContext.ApplyAsync(db,customerTenantId.Value,ct);
             await using var customerTx = await db.Database.BeginTransactionAsync(ct);
             var storedCustomerToken = await db.CustomerRefreshTokens.FirstOrDefaultAsync(x => x.TokenHash == hash, ct);
-            if (storedCustomerToken is null) return Results.Unauthorized();
+            if (storedCustomerToken is null)
+            {
+                await securityEvents.WriteAsync("customer_refresh_denied", "Denied", "Warning", "customer_refresh",
+                    customerTenantId, null, null, null, context.TraceIdentifier, "{\"stage\":\"token_lookup\"}", ct);
+                return Results.Unauthorized();
+            }
             if (!storedCustomerToken.IsActive(now))
             {
                 var family = await db.CustomerRefreshTokens.Where(x => x.TenantId == storedCustomerToken.TenantId &&
@@ -827,15 +838,29 @@ public static class Endpoints
                 foreach (var token in family) token.Revoke(null, now);
                 await db.SaveChangesAsync(ct);
                 await customerTx.CommitAsync(ct);
+                await securityEvents.WriteAsync("customer_refresh_token_inactive", "Denied", "Critical", "customer_refresh",
+                    storedCustomerToken.TenantId, null, null, null, context.TraceIdentifier,
+                    "{\"familyRevoked\":true}", ct);
                 ClearCustomerRefreshCookie(context);
                 return Results.Unauthorized();
             }
             var customer = await db.Customers.FirstOrDefaultAsync(x => x.Id == storedCustomerToken.CustomerId &&
                 x.TenantId == storedCustomerToken.TenantId && x.Status == AurqythGuard.Domain.Customers.CustomerStatus.Active, ct);
-            if (customer is null) { ClearCustomerRefreshCookie(context); return Results.Unauthorized(); }
+            if (customer is null)
+            {
+                await securityEvents.WriteAsync("customer_refresh_denied", "Denied", "Warning", "customer_refresh",
+                    storedCustomerToken.TenantId, null, null, null, context.TraceIdentifier, "{\"stage\":\"customer_status\"}", ct);
+                ClearCustomerRefreshCookie(context);
+                return Results.Unauthorized();
+            }
             var nextRaw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)).TrimEnd('=').Replace('+','-').Replace('/','_');
             var nextHash = SessionService.Hash(nextRaw);
-            if (!storedCustomerToken.Revoke(nextHash, now)) return Results.Conflict();
+            if (!storedCustomerToken.Revoke(nextHash, now))
+            {
+                await securityEvents.WriteAsync("customer_refresh_conflict", "Failure", "Warning", "customer_refresh",
+                    storedCustomerToken.TenantId, null, null, null, context.TraceIdentifier, "{\"stage\":\"token_rotation\"}", ct);
+                return Results.Conflict();
+            }
             db.CustomerRefreshTokens.Add(new AurqythGuard.Domain.Customers.CustomerRefreshToken(
                 storedCustomerToken.TenantId, storedCustomerToken.CustomerId, nextHash,
                 now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
@@ -844,27 +869,50 @@ public static class Endpoints
             try { await db.SaveChangesAsync(ct); await customerTx.CommitAsync(ct); }
             catch (DbUpdateConcurrencyException) { await customerTx.RollbackAsync(ct); return Results.Conflict(); }
             SetCustomerRefreshCookie(context, nextRaw, now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)));
+            await securityEvents.WriteAsync("customer_refresh_rotated", "Success", "Info", "customer_refresh",
+                customer.TenantId, null, null, null, context.TraceIdentifier, null, ct);
             return Results.Ok(new { accessToken = tokens.CreateCustomerAccessToken(customer.Id, customer.TenantId),
                 accessTokenExpiresAt = now.AddMinutes(Math.Clamp(jwt.AccessTokenMinutes, 1, 15)), refreshToken = (string?)null });
         }
         var presentedRefreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
-        if (string.IsNullOrWhiteSpace(presentedRefreshToken)) return Results.Unauthorized();
+        if (string.IsNullOrWhiteSpace(presentedRefreshToken))
+        {
+            await securityEvents.WriteAsync("refresh_denied", "Denied", "Warning", "session",
+                null, null, null, null, context.TraceIdentifier, "{\"stage\":\"token_missing\"}", ct);
+            return Results.Unauthorized();
+        }
         var rotated = await sessions.RotateAsync(presentedRefreshToken, now,
             now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
             context.Request.Headers["X-Device-Id"].FirstOrDefault(),
             context.Request.Headers["User-Agent"].ToString(),
             context.Connection.RemoteIpAddress?.ToString(), ct);
         if (!rotated.Success || string.IsNullOrWhiteSpace(rotated.ReplacedBy))
+        {
+            await securityEvents.WriteAsync(
+                rotated.TenantId != Guid.Empty ? "refresh_token_inactive_or_reused" : "refresh_denied",
+                "Denied", rotated.TenantId != Guid.Empty ? "Critical" : "Warning", "session",
+                rotated.TenantId == Guid.Empty ? null : rotated.TenantId,
+                rotated.UserId == Guid.Empty ? null : rotated.UserId,
+                null, null, context.TraceIdentifier,
+                rotated.TenantId != Guid.Empty ? "{\"sessionFamilyRevoked\":true}" : "{\"stage\":\"token_resolution\"}", ct);
             return Results.Unauthorized();
+        }
 
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
             x => x.Id == rotated.UserId && x.TenantId == rotated.TenantId && x.IsActive, ct);
-        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
+        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct))
+        {
+            await securityEvents.WriteAsync("refresh_denied", "Denied", "Warning", "session",
+                rotated.TenantId, rotated.UserId, null, null, context.TraceIdentifier, "{\"stage\":\"user_or_employee_status\"}", ct);
+            return Results.Unauthorized();
+        }
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions, user.SecurityStamp);
         var refreshExpiry = now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
         var webClient = IsWebClient(context);
         if (webClient) SetRefreshCookie(context, rotated.ReplacedBy, refreshExpiry);
+        await securityEvents.WriteAsync("refresh_token_rotated", "Success", "Info", "session",
+            user.TenantId, user.Id, null, null, context.TraceIdentifier, null, ct);
         return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
             webClient ? null : rotated.ReplacedBy, webClient ? null : refreshExpiry));
     }
