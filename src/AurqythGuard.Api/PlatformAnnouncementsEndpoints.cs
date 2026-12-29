@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Organization;
