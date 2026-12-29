@@ -25,8 +25,6 @@ public sealed class PlatformAnnouncement : Entity
         if (!Enum.IsDefined(severity)) throw new ArgumentOutOfRangeException(nameof(severity));
         if (string.IsNullOrWhiteSpace(createdByEntraObjectId) || createdByEntraObjectId.Trim().Length > 128)
             throw new ArgumentException("A platform administrator Entra object ID is required.", nameof(createdByEntraObjectId));
-        if (expiresAt is not null && expiresAt <= CreatedAt)
-            throw new ArgumentException("Expiry must be in the future.", nameof(expiresAt));
 
         TargetTenantId = targetTenantId;
         Title = title.Trim();
@@ -60,6 +58,8 @@ public sealed class PlatformAnnouncement : Entity
     public void Archive()
     {
         if (Status == PlatformAnnouncementStatus.Archived) return;
+        if (Status != PlatformAnnouncementStatus.Published)
+            throw new InvalidOperationException("Only a published announcement can be archived.");
         Status = PlatformAnnouncementStatus.Archived;
         Touch();
     }
