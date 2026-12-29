@@ -282,6 +282,8 @@ app.MapEmployeeDocumentEndpoints();
 app.MapSupportEndpoints();
 app.MapInvestigationLifecycleEndpoints();
 app.MapInvestigationGovernanceEndpoints();
+app.MapInvestigationDecisionEndpoints();
+app.MapComplianceEndpoints();
 app.MapNotificationEndpoints();
 app.MapReportingEndpoints();
 app.MapBranchAccessEndpoints();
