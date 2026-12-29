@@ -206,7 +206,10 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
             using var decisionJson = System.Text.Json.JsonDocument.Parse(decisionBody);
             var decisionId = decisionJson.RootElement.GetProperty("id").GetGuid();
 
-            using (var selfReview = await investigatorClient.PostAsJsonAsync(
+            using var decisionAuthorWithReviewPermission = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
+                "support.investigate", "investigation.decisions.review", "branch.access.all");
+
+            using (var selfReview = await decisionAuthorWithReviewPermission.PostAsJsonAsync(
                 $"/api/v1/support/investigation-decisions/{decisionId}/review",
                 new { decision = "Accepted", note = "Attempted self-review." }))
             {
@@ -228,8 +231,7 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
             }
 
             // The person who made the recommendation never sees it in their own HR review queue.
-            using var investigatorWithReviewPermission = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id, "support.investigate", "investigation.decisions.review", "branch.access.all");
-            using (var selfQueue = await investigatorWithReviewPermission.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            using (var selfQueue = await decisionAuthorWithReviewPermission.GetAsync("/api/v1/support/investigation-decisions/pending"))
             {
                 Assert.Equal(HttpStatusCode.OK, selfQueue.StatusCode);
                 Assert.Contains("\"total\":0", await selfQueue.Content.ReadAsStringAsync());
