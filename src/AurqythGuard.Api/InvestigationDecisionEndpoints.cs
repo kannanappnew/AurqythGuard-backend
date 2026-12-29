@@ -11,6 +11,8 @@ public static class InvestigationDecisionEndpoints
     public static IEndpointRouteBuilder MapInvestigationDecisionEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api/v1");
+        api.MapGet("/support/investigation-decisions/pending", ListPendingHrReviews)
+            .RequireAuthorization("permission:hr.manage");
         api.MapGet("/support/investigations/{investigationId:guid}/decisions", ListDecisions)
             .RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigations/{investigationId:guid}/decisions", CreateDecision)
@@ -18,6 +20,65 @@ public static class InvestigationDecisionEndpoints
         api.MapPost("/support/investigation-decisions/{decisionId:guid}/review", ReviewDecision)
             .RequireAuthorization("permission:hr.manage");
         return app;
+    }
+
+    private static async Task<IResult> ListPendingHrReviews(
+        AppDbContext db, ICurrentActor actor, HttpContext http, int? page, int? pageSize, CancellationToken ct)
+    {
+        if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid reviewerUserId)
+            return Results.Forbid();
+
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, null, ct);
+        if (!scope.Allowed) return Results.NotFound();
+
+        var number = Math.Clamp(page ?? 1, 1, 100000);
+        var size = Math.Clamp(pageSize ?? 50, 1, 100);
+        var query =
+            from decision in db.InvestigationDecisions.AsNoTracking()
+            join investigation in db.SupportInvestigations.AsNoTracking()
+                on new { decision.TenantId, decision.InvestigationId }
+                equals new { investigation.TenantId, InvestigationId = investigation.Id }
+            join employee in db.Employees.AsNoTracking()
+                on new { decision.TenantId, decision.EmployeeId }
+                equals new { employee.TenantId, EmployeeId = employee.Id }
+            join finding in db.SupportInvestigationEntries.AsNoTracking()
+                on new { decision.TenantId, decision.FindingEntryId }
+                equals new { finding.TenantId, FindingEntryId = finding.Id }
+            where decision.TenantId == tenantId
+                && decision.RecommendedByUserId != reviewerUserId
+                && !db.InvestigationDecisionReviews.AsNoTracking()
+                    .Any(review => review.TenantId == tenantId && review.InvestigationDecisionId == decision.Id)
+            select new
+            {
+                decision.Id,
+                investigationId = investigation.Id,
+                investigation.Title,
+                investigation.BranchId,
+                employeeId = employee.Id,
+                employeeName = employee.FirstName + " " + employee.LastName,
+                decision.FindingEntryId,
+                findingBody = finding.Body,
+                decision.Recommendation,
+                decision.Rationale,
+                decision.RecommendedByUserId,
+                decision.CreatedAt
+            };
+
+        if (scope.AllowedBranchIds is not null)
+            query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+
+        var total = await query.CountAsync(ct);
+        var items = await query.OrderByDescending(x => x.CreatedAt)
+            .ThenBy(x => x.Id)
+            .Skip((number - 1) * size).Take(size)
+            .Select(x => new
+            {
+                x.Id, x.InvestigationId, x.Title, x.BranchId, x.EmployeeId, x.EmployeeName,
+                x.FindingEntryId, x.FindingBody, x.Recommendation, x.Rationale,
+                x.RecommendedByUserId, x.CreatedAt
+            }).ToListAsync(ct);
+
+        return Results.Ok(new { page = number, pageSize = size, total, items });
     }
 
     private static async Task<IResult> ListDecisions(
