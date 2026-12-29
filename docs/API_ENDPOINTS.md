@@ -338,3 +338,12 @@ The platform security event feed receives the instrumented password/Entra login,
 - Customer portal access tokens identify the customer in both the subject and `customer_id` claim. The authenticated customer can create a request through `POST /support/tickets`; the API derives the branch from that active customer record and rejects any conflicting client-supplied branch.
 - Customers list their own requests through `GET /support/tickets/me`, open a specific owned request with `GET /support/tickets/{ticketId}` and reply through `POST /support/tickets/{ticketId}/messages`.
 - The customer token does not receive `support.read`, `support.manage` or `support.investigate`. Staff queue, assignment, internal messages and investigation operations remain permission-gated.
+
+
+## Customer-owned support tickets (migration 042)
+
+- `POST /api/v1/support/tickets` accepts a customer portal principal. The API resolves the customer record using the signed `customer_id` claim, requires the customer to be active, derives its branch from that record, and rejects a conflicting branch ID in the request.
+- `GET /api/v1/support/tickets/me` returns tickets associated with the authenticated customer identity; employee/staff callers continue to receive their user-owned tickets.
+- `GET /api/v1/support/tickets/{ticketId}` and `POST /api/v1/support/tickets/{ticketId}/messages` authorize the requester against either the owning user or owning customer identity. Customer principals can only see public messages and cannot create internal notes.
+- Customer requesters and customer message authors are stored in dedicated nullable `requester_customer_id` and `author_customer_id` columns. A database constraint requires exactly one of the user/customer IDs for every ticket and message. No synthetic user account is created.
+- The customer principal does not receive `support.read`, `support.manage` or `support.investigate`. Staff queue/assignment/investigation operations remain behind existing permissions and branch access.
