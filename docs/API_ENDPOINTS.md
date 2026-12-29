@@ -316,3 +316,8 @@ Document template governance: versions are immutable and sequential per tenant/c
 - Findings must identify a tenant/branch-matched subject employee. A recommendation must reference that finding and the same employee. HR records a separate, one-time accept/reject review with a rationale; the recommender cannot review their own recommendation. Investigation closure is blocked while a decision awaits HR review.
 - Platform security telemetry records limited authentication/session outcomes and correlation identifiers. It must not contain passwords, refresh tokens, MFA/recovery codes, email addresses or raw IP addresses.
 - Compliance controls are an internal control/evidence register. An uploaded document is submitted evidence, not proof of certification or legal compliance. Acceptance/rejection is a platform-admin review with a rationale.
+
+
+### Security event coverage
+
+The platform security event feed receives the instrumented password/Entra login, MFA enrollment/enablement/disablement/recovery-code lifecycle, password-reset completion/denial, logout and explicit session-revocation events. Each record is privacy-minimised and correlated to the request; no secrets, codes, email addresses, reset tokens or raw IPs are exposed.
