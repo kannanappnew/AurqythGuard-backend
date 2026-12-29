@@ -130,15 +130,16 @@ public sealed class SupportInvestigation : Entity
 public sealed class SupportInvestigationEntry : Entity
 {
     private SupportInvestigationEntry() { }
-    public SupportInvestigationEntry(Guid tenantId, Guid investigationId, Guid authorUserId, string entryType, string body, string? evidenceReference)
+    public SupportInvestigationEntry(Guid tenantId, Guid investigationId, Guid authorUserId, string entryType, string body, string? evidenceReference, Guid? subjectEmployeeId = null)
     {
         if (tenantId == Guid.Empty || investigationId == Guid.Empty || authorUserId == Guid.Empty) throw new ArgumentException("Investigation ownership fields are required.");
         if (entryType is not "Note" and not "Evidence" and not "Finding") throw new ArgumentException("Entry type must be Note, Evidence or Finding.");
         if (string.IsNullOrWhiteSpace(body) || body.Trim().Length > 5000) throw new ArgumentException("Entry body is required and must not exceed 5000 characters.");
         if (evidenceReference?.Length > 512) throw new ArgumentException("Evidence reference must not exceed 512 characters.");
         if (entryType == "Evidence" && string.IsNullOrWhiteSpace(evidenceReference)) throw new ArgumentException("Evidence entries require a secure storage reference.");
+        if (subjectEmployeeId == Guid.Empty) throw new ArgumentException("Subject employee identifier cannot be empty.", nameof(subjectEmployeeId));
         TenantId = tenantId; InvestigationId = investigationId; AuthorUserId = authorUserId;
-        EntryType = entryType; Body = body.Trim(); EvidenceReference = evidenceReference?.Trim();
+        EntryType = entryType; Body = body.Trim(); EvidenceReference = evidenceReference?.Trim(); SubjectEmployeeId = subjectEmployeeId;
     }
     public Guid TenantId { get; private set; }
     public Guid InvestigationId { get; private set; }
@@ -146,4 +147,5 @@ public sealed class SupportInvestigationEntry : Entity
     public string EntryType { get; private set; } = "Note";
     public string Body { get; private set; } = "";
     public string? EvidenceReference { get; private set; }
+    public Guid? SubjectEmployeeId { get; private set; }
 }

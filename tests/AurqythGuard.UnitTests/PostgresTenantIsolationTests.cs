@@ -123,6 +123,230 @@ public sealed class PostgresTenantIsolationTests
     }
 
     [Fact]
+    public async Task Compliance_evidence_is_tenant_isolated_and_insert_policy_rejects_cross_tenant_rows()
+    {
+        var appConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        var setupConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        if (string.IsNullOrWhiteSpace(appConnectionString))
+            return;
+        Assert.False(string.IsNullOrWhiteSpace(setupConnectionString),
+            "ConnectionStrings__TestSetup is required when PostgreSQL integration tests are enabled.");
+
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var branchA = Guid.NewGuid();
+        var branchB = Guid.NewGuid();
+        var employeeA = Guid.NewGuid();
+        var employeeB = Guid.NewGuid();
+        var userA = Guid.NewGuid();
+        var userB = Guid.NewGuid();
+        var evidenceA = Guid.NewGuid();
+        var evidenceB = Guid.NewGuid();
+        var controlId = Guid.Parse("04000000-0000-4000-8000-000000000001");
+        const string digest = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+        try
+        {
+            await using (var setup = new NpgsqlConnection(setupConnectionString))
+            {
+                await setup.OpenAsync();
+                await using var seed = new NpgsqlCommand("""
+                    INSERT INTO tenants (id, created_at, updated_at, version, name, code, is_active)
+                    VALUES
+                      (@tenant_a, now(), now(), 1, 'Compliance RLS A', 'CRLSA' || left(@suffix, 8), true),
+                      (@tenant_b, now(), now(), 1, 'Compliance RLS B', 'CRLSB' || left(@suffix, 8), true);
+
+                    INSERT INTO branches (id, created_at, updated_at, version, tenant_id, name, code, time_zone_id, is_active)
+                    VALUES
+                      (@branch_a, now(), now(), 1, @tenant_a, 'Compliance Branch A', 'A', 'UTC', true),
+                      (@branch_b, now(), now(), 1, @tenant_b, 'Compliance Branch B', 'B', 'UTC', true);
+
+                    INSERT INTO employees
+                      (id, created_at, updated_at, version, tenant_id, branch_id, employee_code, first_name, last_name, email, phone, status)
+                    VALUES
+                      (@employee_a, now(), now(), 1, @tenant_a, @branch_a, 'EMP-A', 'Compliance', 'A', 'compliance-a@example.test', '+910000000001', 'Active'),
+                      (@employee_b, now(), now(), 1, @tenant_b, @branch_b, 'EMP-B', 'Compliance', 'B', 'compliance-b@example.test', '+910000000002', 'Active');
+
+                    INSERT INTO users
+                      (id, created_at, updated_at, version, tenant_id, employee_id, email, normalized_email,
+                       password_hash, display_name, is_active, mfa_enabled, security_stamp)
+                    VALUES
+                      (@user_a, now(), now(), 1, @tenant_a, @employee_a, 'compliance-a@example.test', 'COMPLIANCE-A@EXAMPLE.TEST', 'test-hash', 'Compliance A', true, false, 'compliance-security-stamp-a'),
+                      (@user_b, now(), now(), 1, @tenant_b, @employee_b, 'compliance-b@example.test', 'COMPLIANCE-B@EXAMPLE.TEST', 'test-hash', 'Compliance B', true, false, 'compliance-security-stamp-b');
+
+                    INSERT INTO compliance_evidence
+                      (id, created_at, updated_at, version, tenant_id, control_id, branch_id, uploaded_by_user_id,
+                       file_name, content_type, size_bytes, sha256, storage_key, description, status)
+                    VALUES
+                      (@evidence_a, now(), now(), 1, @tenant_a, @control_id, @branch_a, @user_a,
+                       'a.pdf', 'application/pdf', 10, @digest, 'rls-a.bin', 'Tenant A evidence', 'Submitted'),
+                      (@evidence_b, now(), now(), 1, @tenant_b, @control_id, @branch_b, @user_b,
+                       'b.pdf', 'application/pdf', 10, @digest, 'rls-b.bin', 'Tenant B evidence', 'Submitted');
+                    """, setup);
+                seed.Parameters.AddWithValue("tenant_a", tenantA);
+                seed.Parameters.AddWithValue("tenant_b", tenantB);
+                seed.Parameters.AddWithValue("branch_a", branchA);
+                seed.Parameters.AddWithValue("branch_b", branchB);
+                seed.Parameters.AddWithValue("employee_a", employeeA);
+                seed.Parameters.AddWithValue("employee_b", employeeB);
+                seed.Parameters.AddWithValue("user_a", userA);
+                seed.Parameters.AddWithValue("user_b", userB);
+                seed.Parameters.AddWithValue("evidence_a", evidenceA);
+                seed.Parameters.AddWithValue("evidence_b", evidenceB);
+                seed.Parameters.AddWithValue("control_id", controlId);
+                seed.Parameters.AddWithValue("suffix", Guid.NewGuid().ToString("N"));
+                seed.Parameters.AddWithValue("digest", digest);
+                await seed.ExecuteNonQueryAsync();
+            }
+
+            await using var app = new NpgsqlConnection(appConnectionString);
+            await app.OpenAsync();
+            await using var transaction = await app.BeginTransactionAsync();
+            await using (var setTenant = new NpgsqlCommand(
+                "SELECT set_config('app.tenant_id', @tenant_id, true)", app, transaction))
+            {
+                setTenant.Parameters.AddWithValue("tenant_id", tenantA.ToString("D"));
+                await setTenant.ExecuteScalarAsync();
+            }
+
+            await using (var ownRead = new NpgsqlCommand(
+                "SELECT count(*) FROM public.compliance_evidence WHERE id = @id", app, transaction))
+            {
+                ownRead.Parameters.AddWithValue("id", evidenceA);
+                Assert.Equal(1L, (long)(await ownRead.ExecuteScalarAsync())!);
+            }
+
+            await using (var crossTenantRead = new NpgsqlCommand(
+                "SELECT count(*) FROM public.compliance_evidence WHERE id = @id", app, transaction))
+            {
+                crossTenantRead.Parameters.AddWithValue("id", evidenceB);
+                Assert.Equal(0L, (long)(await crossTenantRead.ExecuteScalarAsync())!);
+            }
+
+            await using (var controlsRead = new NpgsqlCommand(
+                "SELECT count(*) FROM public.compliance_controls WHERE code = 'AG-SEC-001'", app, transaction))
+            {
+                Assert.Equal(1L, (long)(await controlsRead.ExecuteScalarAsync())!);
+            }
+
+            await using (var crossTenantInsert = new NpgsqlCommand("""
+                INSERT INTO public.compliance_evidence
+                  (id, created_at, updated_at, version, tenant_id, control_id, branch_id, uploaded_by_user_id,
+                   file_name, content_type, size_bytes, sha256, storage_key, description, status)
+                VALUES
+                  (@id, now(), now(), 1, @tenant_id, @control_id, @branch_id, @user_id,
+                   'forbidden.pdf', 'application/pdf', 10, @digest, 'forbidden.bin', 'Cross tenant insert', 'Submitted')
+                """, app, transaction))
+            {
+                crossTenantInsert.Parameters.AddWithValue("id", Guid.NewGuid());
+                crossTenantInsert.Parameters.AddWithValue("tenant_id", tenantB);
+                crossTenantInsert.Parameters.AddWithValue("control_id", controlId);
+                crossTenantInsert.Parameters.AddWithValue("branch_id", branchB);
+                crossTenantInsert.Parameters.AddWithValue("user_id", userB);
+                crossTenantInsert.Parameters.AddWithValue("digest", digest);
+                var exception = await Assert.ThrowsAsync<PostgresException>(
+                    () => crossTenantInsert.ExecuteNonQueryAsync());
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, exception.SqlState);
+            }
+
+            await transaction.RollbackAsync();
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlConnection(setupConnectionString);
+            await cleanup.OpenAsync();
+            await using var command = new NpgsqlCommand("""
+                DELETE FROM public.compliance_evidence WHERE id IN (@evidence_a, @evidence_b);
+                DELETE FROM public.users WHERE id IN (@user_a, @user_b);
+                DELETE FROM public.employees WHERE id IN (@employee_a, @employee_b);
+                DELETE FROM public.branches WHERE id IN (@branch_a, @branch_b);
+                DELETE FROM public.tenants WHERE id IN (@tenant_a, @tenant_b);
+                """, cleanup);
+            command.Parameters.AddWithValue("evidence_a", evidenceA);
+            command.Parameters.AddWithValue("evidence_b", evidenceB);
+            command.Parameters.AddWithValue("user_a", userA);
+            command.Parameters.AddWithValue("user_b", userB);
+            command.Parameters.AddWithValue("employee_a", employeeA);
+            command.Parameters.AddWithValue("employee_b", employeeB);
+            command.Parameters.AddWithValue("branch_a", branchA);
+            command.Parameters.AddWithValue("branch_b", branchB);
+            command.Parameters.AddWithValue("tenant_a", tenantA);
+            command.Parameters.AddWithValue("tenant_b", tenantB);
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Platform_security_ledger_is_platform_readable_but_append_only()
+    {
+        var setupConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        var appConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        var workerConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__NotificationWorker");
+        var platformConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Platform");
+        if (string.IsNullOrWhiteSpace(appConnectionString))
+            return;
+        Assert.False(string.IsNullOrWhiteSpace(setupConnectionString));
+        Assert.False(string.IsNullOrWhiteSpace(workerConnectionString));
+        Assert.False(string.IsNullOrWhiteSpace(platformConnectionString));
+
+        var id = Guid.NewGuid();
+        try
+        {
+            await using (var setup = new NpgsqlConnection(setupConnectionString))
+            {
+                await setup.OpenAsync();
+                await using var insert = new NpgsqlCommand("""
+                    INSERT INTO public.platform_security_events
+                      (id, created_at, updated_at, version, event_type, outcome, severity, source, correlation_id, details_json)
+                    VALUES
+                      (@id, now(), now(), 1, 'integration_security_event', 'Success', 'Info', 'test', 'trace-test', '{"test":true}'::jsonb)
+                    """, setup);
+                insert.Parameters.AddWithValue("id", id);
+                await insert.ExecuteNonQueryAsync();
+            }
+
+            await AssertTableAccessDenied(appConnectionString, "public.platform_security_events");
+            await AssertTableAccessDenied(workerConnectionString!, "public.platform_security_events");
+
+            await using (var platform = new NpgsqlConnection(platformConnectionString))
+            {
+                await platform.OpenAsync();
+                await using (var read = new NpgsqlCommand(
+                    "SELECT count(*) FROM public.platform_security_events WHERE id = @id", platform))
+                {
+                    read.Parameters.AddWithValue("id", id);
+                    Assert.Equal(1L, (long)(await read.ExecuteScalarAsync())!);
+                }
+
+                await using (var update = new NpgsqlCommand(
+                    "UPDATE public.platform_security_events SET severity = 'Critical' WHERE id = @id", platform))
+                {
+                    update.Parameters.AddWithValue("id", id);
+                    var updateError = await Assert.ThrowsAsync<PostgresException>(() => update.ExecuteNonQueryAsync());
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, updateError.SqlState);
+                }
+
+                await using (var delete = new NpgsqlCommand(
+                    "DELETE FROM public.platform_security_events WHERE id = @id", platform))
+                {
+                    delete.Parameters.AddWithValue("id", id);
+                    var deleteError = await Assert.ThrowsAsync<PostgresException>(() => delete.ExecuteNonQueryAsync());
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, deleteError.SqlState);
+                }
+            }
+        }
+        finally
+        {
+            await using var cleanup = new NpgsqlConnection(setupConnectionString);
+            await cleanup.OpenAsync();
+            await using var delete = new NpgsqlCommand(
+                "DELETE FROM public.platform_security_events WHERE id = @id", cleanup);
+            delete.Parameters.AddWithValue("id", id);
+            await delete.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
     public async Task Runtime_roles_cannot_access_tables_outside_their_granted_scope()
     {
         var appConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
@@ -304,7 +528,7 @@ public sealed class PostgresTenantIsolationTests
                 (role_name = 'aurqythguard_app' AND
                     (is_tenant_table OR relation_name IN (
                         'tenants', 'role_permissions', 'permissions', 'subscription_plans',
-                        'platform_announcements'
+                        'platform_announcements', 'compliance_controls'
                     )))
                 OR
                 (role_name = 'aurqythguard_worker' AND
@@ -322,7 +546,8 @@ public sealed class PostgresTenantIsolationTests
                         'role_permissions', 'tenants', 'permissions',
                         'subscription_plans', 'platform_audit_entries', 'tenant_onboarding_applications',
                         'support_tickets', 'support_ticket_messages', 'billing_invoices', 'billing_payments', 'razorpay_payment_orders', 'razorpay_webhook_events',
-                        'platform_announcements', 'platform_announcement_acknowledgements'
+                        'platform_announcements', 'platform_announcement_acknowledgements', 'platform_security_events',
+                        'compliance_controls', 'compliance_evidence'
                     ))
             )
             ORDER BY role_name, relation_name;

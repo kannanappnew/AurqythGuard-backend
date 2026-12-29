@@ -42,9 +42,13 @@ public static class InvestigationGovernanceEndpoints
         var appealsPending = await db.InvestigationAppeals.CountAsync(x =>
             x.TenantId == actor.TenantId && x.InvestigationId == investigationId &&
             x.Status == InvestigationAppealStatus.Submitted, ct);
-        if (employeePending + customerPending + appealsPending > 0)
+        var decisionsPending = await db.InvestigationDecisions.CountAsync(x =>
+            x.TenantId == actor.TenantId && x.InvestigationId == investigationId &&
+            !db.InvestigationDecisionReviews.Any(review => review.TenantId == actor.TenantId &&
+                review.InvestigationDecisionId == x.Id), ct);
+        if (employeePending + customerPending + appealsPending + decisionsPending > 0)
             return Results.Conflict(new ApiError("investigation_work_outstanding",
-                "Close is blocked while employee explanations, customer confirmations or appeals remain outstanding.",
+                "Close is blocked while employee explanations, customer confirmations, appeals or HR decision reviews remain outstanding.",
                 http.TraceIdentifier));
 
         try

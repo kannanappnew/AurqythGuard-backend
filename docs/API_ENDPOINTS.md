@@ -290,3 +290,35 @@ Document template governance: versions are immutable and sequential per tenant/c
 - GET /api/v1/announcements returns only current published, not-expired announcements targeted to the authenticated tenant or all tenants. The response includes whether the authenticated user has acknowledged each announcement.
 - POST /api/v1/announcements/{announcementId}/acknowledge records an idempotent per-user acknowledgement. Draft, archived, expired and other-tenant-targeted announcements are neither visible nor acknowledgeable.
 - PostgreSQL RLS restricts tenant API reads to eligible published announcements and acknowledgement records to the current tenant and authenticated user. The tenant API role cannot create or update platform announcements.
+
+## Platform security and compliance (migration 040)
+
+| Area | Method | Route | Access |
+|---|---|---|---|
+| Platform security telemetry | GET | /platform/security/events | platform-admin; filters eventType, outcome, severity, source, tenantId, entraObjectId, from/to; paginated, max 100 per page |
+| Platform security telemetry | GET | /platform/security/summary | platform-admin; 90-day maximum range; totals, outcomes, event types and daily counts |
+| Compliance control catalogue | GET | /compliance/controls | documents.read; active internal control catalogue |
+| Compliance branch picker | GET | /compliance/branches | documents.read; returns only active branches within the caller's branch-access scope |
+| Compliance evidence | GET/POST | /compliance/evidence | documents.read / documents.manage; tenant/branch scoped listing and scanned PDF/PNG/JPEG submission, maximum 25 MB |
+| Compliance evidence | GET | /compliance/evidence/{evidenceId}/download | documents.read; tenant/branch authorization and SHA-256 verification |
+| Platform control catalogue | GET/POST | /platform/compliance/controls | platform-admin; create internal controls |
+| Platform control lifecycle | POST | /platform/compliance/controls/{controlId}/deactivate | platform-admin; deactivate an internal control |
+| Platform compliance evidence | GET | /platform/compliance/evidence | platform-admin; cross-tenant evidence review queue |
+| Platform compliance evidence | POST | /platform/compliance/evidence/{evidenceId}/review | platform-admin; accept/reject with mandatory rationale, one immutable review |
+| Platform compliance evidence | GET | /platform/compliance/evidence/{evidenceId}/download | platform-admin; SHA-256 verification before download |
+| Investigation evidence custody | GET | /support/investigations/{investigationId}/evidence/{entryId}/custody | support.investigate; append-only custody history |
+| Investigation decisions | GET/POST | /support/investigations/{investigationId}/decisions | support.investigate; list or recommend a decision linked to a finding and subject employee |
+| Investigation decision review | POST | /support/investigation-decisions/{decisionId}/review | support.investigate AND hr.manage; independent HR reviewer must differ from recommender |
+
+### Evidence and decision semantics
+
+- Newly uploaded investigation evidence is scanned by the configured document scanner, stored privately, hashed with SHA-256 and assigned an append-only custody record. Each download verifies size and digest before returning bytes; integrity mismatch blocks download and records a custody event.
+- Evidence uploaded before migration 040 is marked `LegacyUnverified` because a trusted original digest cannot be reconstructed. It remains available only through the legacy path and is explicitly labelled when downloaded. Re-upload is required for cryptographic integrity verification.
+- Findings must identify a tenant/branch-matched subject employee. A recommendation must reference that finding and the same employee. HR records a separate, one-time accept/reject review with a rationale; the recommender cannot review their own recommendation. Investigation closure is blocked while a decision awaits HR review.
+- Platform security telemetry records limited authentication/session outcomes and correlation identifiers. It must not contain passwords, refresh tokens, MFA/recovery codes, email addresses or raw IP addresses.
+- Compliance controls are an internal control/evidence register. An uploaded document is submitted evidence, not proof of certification or legal compliance. Acceptance/rejection is a platform-admin review with a rationale.
+
+
+### Security event coverage
+
+The platform security event feed receives the instrumented password/Entra login, MFA enrollment/enablement/disablement/recovery-code lifecycle, password-reset completion/denial, customer and employee refresh-token rotation or reuse, logout and explicit session-revocation events. Each record is privacy-minimised and correlated to the request; no secrets, codes, email addresses, reset tokens or raw IPs are exposed.
