@@ -344,6 +344,18 @@ jobs:
           decisions_grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.investigation_decisions','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.investigation_decisions','UPDATE,DELETE') AND has_table_privilege('aurqythguard_app','public.investigation_decision_reviews','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.investigation_decision_reviews','UPDATE,DELETE')")
           test "$decisions_grants" = "t"
 
+          # Verify that FORCE RLS is backed by tenant_id predicates, not just switched on.
+          for table in investigation_evidence_records investigation_evidence_custody investigation_decisions investigation_decision_reviews; do
+            tenant_policies=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='$table' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.tenant_id%' AND policyname IN ('tenant_select_app','tenant_insert_app')")
+            test "$tenant_policies" = "2"
+          done
+
+          compliance_tenant_policies=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='compliance_evidence' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.tenant_id%' AND with_check LIKE '%app.tenant_id%'")
+          test "$compliance_tenant_policies" = "1"
+
+          security_platform_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_security_events' AND policyname='platform_security_events_platform_all' AND roles::text LIKE '%aurqythguard_platform%'")
+          test "$security_platform_policy" = "1"
+
       - name: Verify notification worker preference isolation
         shell: bash
         run: |
