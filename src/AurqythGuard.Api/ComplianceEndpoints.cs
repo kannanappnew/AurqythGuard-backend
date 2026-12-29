@@ -55,7 +55,7 @@ public static class ComplianceEndpoints
         var size = Math.Clamp(pageSize ?? 50, 1, 100);
         var query = db.ComplianceEvidence.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
         if (scope.AllowedBranchIds is not null)
-            query = query.Where(x => x.BranchId == null || scope.AllowedBranchIds.Contains(x.BranchId.Value));
+            query = query.Where(x => x.BranchId != null && scope.AllowedBranchIds.Contains(x.BranchId.Value));
         if (branchId is not null) query = query.Where(x => x.BranchId == branchId);
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(x => x.Status == status.Trim());
         var total = await query.CountAsync(ct);
@@ -157,9 +157,13 @@ public static class ComplianceEndpoints
             var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, evidence.TenantId, branchId, ct);
             if (!scope.Allowed || !http.User.HasClaim("permission", "documents.read")) return Results.NotFound();
         }
-        else if (actor.EmployeeId is not null)
+        else
         {
-            return Results.NotFound();
+            // Tenant-wide evidence is visible only to users with tenant-wide branch access.
+            var tenantWideScope = await BranchAccessResolver.ResolveAsync(
+                db, actor, http, evidence.TenantId, null, ct);
+            if (!tenantWideScope.Allowed || tenantWideScope.AllowedBranchIds is not null)
+                return Results.NotFound();
         }
 
         var bytes = await ReadAndVerifyAsync(storage, evidence.StorageKey, evidence.SizeBytes, evidence.Sha256, ct);
