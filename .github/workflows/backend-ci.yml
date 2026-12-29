@@ -368,6 +368,9 @@ jobs:
           if [[ "$tenant_count" -gt 0 ]]; then
             permission_exists=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM permissions WHERE code='investigation.decisions.review'")
             test "$permission_exists" = "1"
+            reviewer_roles=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM roles WHERE normalized_name IN ('OWNER','COMPANY ADMIN','HR ADMIN')")
+            reviewer_grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.code='investigation.decisions.review' AND r.normalized_name IN ('OWNER','COMPANY ADMIN','HR ADMIN')")
+            test "$reviewer_roles" = "$reviewer_grants"
           fi
 
       - name: Verify notification worker preference isolation
