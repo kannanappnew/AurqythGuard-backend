@@ -37,13 +37,13 @@ public static class SupportEndpoints
 
     private static async Task<IResult> CreateTicket(CreateSupportTicketRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
-        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        if (actor.TenantId is not Guid tenantId || (actor.UserId is null && actor.CustomerId is null)) return Results.Forbid();
         Guid? branchId = request.BranchId;
-        var customerRequester = false;
+        Guid? customerRequesterId = null;
         if (actor.EmployeeId is Guid employeeId)
         {
             var employeeBranchId = await db.Employees.AsNoTracking()
-                .Where(x => x.Id == employeeId && x.TenantId == actor.TenantId)
+                .Where(x => x.Id == employeeId && x.TenantId == tenantId)
                 .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
             if (employeeBranchId is null) return Results.Forbid();
             if (branchId is not null && branchId != employeeBranchId) return Results.Forbid();
@@ -52,39 +52,48 @@ public static class SupportEndpoints
         else if (actor.CustomerId is Guid customerId)
         {
             var customerBranchId = await db.Customers.AsNoTracking()
-                .Where(x => x.Id == customerId && x.TenantId == actor.TenantId && x.Status == CustomerStatus.Active)
+                .Where(x => x.Id == customerId && x.TenantId == tenantId && x.Status == CustomerStatus.Active)
                 .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
             if (customerBranchId is null) return Results.Forbid();
             if (branchId is not null && branchId != customerBranchId) return Results.Forbid();
             branchId = customerBranchId;
-            customerRequester = true;
+            customerRequesterId = customerId;
         }
         if (branchId is null || branchId == Guid.Empty)
             return Results.BadRequest(new ApiError("branch_required", "A valid branch is required to create a support ticket.", null));
-        var branch = await db.Branches.AsNoTracking().AnyAsync(x => x.Id == branchId && x.TenantId == actor.TenantId && x.IsActive, ct);
+        var branch = await db.Branches.AsNoTracking().AnyAsync(x => x.Id == branchId && x.TenantId == tenantId && x.IsActive, ct);
         if (!branch) return Results.NotFound();
-        if (!customerRequester)
+        if (customerRequesterId is null)
         {
-            var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
+            var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, branchId, ct);
             if (!branchScope.Allowed) return Results.NotFound();
         }
         SupportTicket ticket;
-        try { ticket = new SupportTicket(actor.TenantId.Value, branchId.Value, actor.UserId.Value, actor.EmployeeId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal"); }
+        try
+        {
+            ticket = customerRequesterId is Guid customerId
+                ? new SupportTicket(tenantId, branchId.Value, customerId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal")
+                : new SupportTicket(tenantId, branchId.Value, actor.UserId!.Value, actor.EmployeeId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal");
+        }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_ticket", ex.Message, null)); }
         db.SupportTickets.Add(ticket);
         await db.SaveChangesAsync(ct);
-        await audit.WriteAsync(ticket.TenantId, actor.UserId, "support.ticket.created", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
-        return Results.Created($"/api/v1/support/tickets/{ticket.Id}", new { ticket.Id, ticket.BranchId, ticket.Subject, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt });
+        await audit.WriteAsync(ticket.TenantId, customerRequesterId is null ? actor.UserId : null,
+            "support.ticket.created", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.Created($"/api/v1/support/tickets/{ticket.Id}",
+            new { ticket.Id, ticket.BranchId, ticket.RequesterUserId, ticket.RequesterCustomerId, ticket.Subject, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt });
     }
 
     private static async Task<IResult> ListMyTickets(AppDbContext db, ICurrentActor actor, int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
-        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        if (actor.TenantId is not Guid tenantId || (actor.UserId is null && actor.CustomerId is null)) return Results.Forbid();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
-        var query = db.SupportTickets.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.RequesterUserId == actor.UserId);
+        var query = actor.CustomerId is Guid customerId
+            ? db.SupportTickets.AsNoTracking().Where(x => x.TenantId == tenantId && x.RequesterCustomerId == customerId)
+            : db.SupportTickets.AsNoTracking().Where(x => x.TenantId == tenantId && x.RequesterUserId == actor.UserId);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.CreatedAt).Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new { x.Id, x.BranchId, x.Subject, x.Category, x.Priority, x.Status, x.AssignedToUserId, x.CreatedAt, x.UpdatedAt })
+            .Select(x => new { x.Id, x.BranchId, x.RequesterUserId, x.RequesterCustomerId, x.Subject, x.Category, x.Priority, x.Status, x.AssignedToUserId, x.CreatedAt, x.UpdatedAt })
             .ToListAsync(ct);
         return Results.Ok(new { page, pageSize, total, items });
     }
@@ -108,52 +117,76 @@ public static class SupportEndpoints
 
     private static async Task<IResult> GetTicket(Guid ticketId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
-        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
-        var ticket = await db.SupportTickets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
+        if (actor.TenantId is not Guid tenantId || (actor.UserId is null && actor.CustomerId is null)) return Results.Forbid();
+        var ticket = await db.SupportTickets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == tenantId, ct);
         if (ticket is null) return Results.NotFound();
-        var canManage = actor.IsAuthenticated && await db.UserRoles.Join(db.RolePermissions, ur => ur.RoleId, rp => rp.RoleId, (ur, rp) => new { ur, rp })
-            .Join(db.Permissions, x => x.rp.PermissionId, p => p.Id, (x, p) => new { x.ur, p.Code })
-            .AnyAsync(x => x.ur.TenantId == actor.TenantId && x.ur.UserId == actor.UserId && x.Code == "support.read", ct);
+        var canManage = actor.UserId is Guid actorUserId && actor.IsAuthenticated &&
+            await db.UserRoles.Join(db.RolePermissions, ur => ur.RoleId, rp => rp.RoleId, (ur, rp) => new { ur, rp })
+                .Join(db.Permissions, x => x.rp.PermissionId, p => p.Id, (x, p) => new { x.ur, p.Code })
+                .AnyAsync(x => x.ur.TenantId == tenantId && x.ur.UserId == actorUserId && x.Code == "support.read", ct);
         if (canManage)
         {
             var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
             if (!branchScope.Allowed) return Results.NotFound();
         }
-        if (!canManage && ticket.RequesterUserId != actor.UserId) return Results.NotFound();
-        var messages = await db.SupportTicketMessages.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.TicketId == ticketId && (canManage || !x.IsInternal))
-            .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.Body, x.IsInternal, x.CreatedAt }).ToListAsync(ct);
-        var investigations = canManage ? await db.SupportInvestigations.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.TicketId == ticketId)
+        var isRequester = actor.CustomerId is Guid customerId
+            ? ticket.RequesterCustomerId == customerId
+            : ticket.RequesterUserId == actor.UserId;
+        if (!canManage && !isRequester) return Results.NotFound();
+        var messages = await db.SupportTicketMessages.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.TicketId == ticketId && (canManage || !x.IsInternal))
+            .OrderBy(x => x.CreatedAt)
+            .Select(x => new { x.Id, x.AuthorUserId, x.AuthorCustomerId, x.Body, x.IsInternal, x.CreatedAt }).ToListAsync(ct);
+        var investigations = canManage ? await db.SupportInvestigations.AsNoTracking().Where(x => x.TenantId == tenantId && x.TicketId == ticketId)
             .Select(x => (object)new { x.Id, x.Title, x.Status, x.CreatedAt }).ToListAsync(ct) : new List<object>();
-        return Results.Ok(new { ticket = new { ticket.Id, ticket.BranchId, ticket.RequesterUserId, ticket.AssignedToUserId, ticket.Subject, ticket.Description, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt, ticket.UpdatedAt }, messages, investigations });
+        return Results.Ok(new { ticket = new { ticket.Id, ticket.BranchId, ticket.RequesterUserId, ticket.RequesterCustomerId, ticket.AssignedToUserId, ticket.Subject, ticket.Description, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt, ticket.UpdatedAt }, messages, investigations });
     }
 
     private static async Task<IResult> AddMessage(Guid ticketId, AddSupportMessageRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
-        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
-        var ticket = await db.SupportTickets.FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
+        if (actor.TenantId is not Guid tenantId || (actor.UserId is null && actor.CustomerId is null)) return Results.Forbid();
+        var ticket = await db.SupportTickets.FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == tenantId, ct);
         if (ticket is null) return Results.NotFound();
-        var canManage = await db.UserRoles.Join(db.RolePermissions, ur => ur.RoleId, rp => rp.RoleId, (ur, rp) => new { ur, rp })
-            .Join(db.Permissions, x => x.rp.PermissionId, p => p.Id, (x, p) => new { x.ur, p.Code })
-            .AnyAsync(x => x.ur.TenantId == actor.TenantId && x.ur.UserId == actor.UserId && x.Code == "support.manage", ct);
+        var canManage = actor.UserId is Guid actorUserId && actor.IsAuthenticated &&
+            await db.UserRoles.Join(db.RolePermissions, ur => ur.RoleId, rp => rp.RoleId, (ur, rp) => new { ur, rp })
+                .Join(db.Permissions, x => x.rp.PermissionId, p => p.Id, (x, p) => new { x.ur, p.Code })
+                .AnyAsync(x => x.ur.TenantId == tenantId && x.ur.UserId == actorUserId && x.Code == "support.manage", ct);
         if (canManage)
         {
             var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
             if (!branchScope.Allowed) return Results.NotFound();
         }
-        if (!canManage && ticket.RequesterUserId != actor.UserId) return Results.NotFound();
+        var isRequester = actor.CustomerId is Guid customerId
+            ? ticket.RequesterCustomerId == customerId
+            : ticket.RequesterUserId == actor.UserId;
+        if (!canManage && !isRequester) return Results.NotFound();
         if (request.IsInternal && !canManage) return Results.Forbid();
-        if (ticket.Status is "Closed" && !canManage) return Results.Conflict(new ApiError("ticket_closed", "A closed ticket cannot receive a requester reply.", null));
+        if (ticket.Status is "Closed" && !canManage)
+            return Results.Conflict(new ApiError("ticket_closed", "A closed ticket cannot receive a requester reply.", null));
+
         SupportTicketMessage message;
-        try { message = new SupportTicketMessage(ticket.TenantId, ticket.Id, actor.UserId.Value, request.Body, request.IsInternal); }
+        try
+        {
+            message = actor.CustomerId is Guid authorCustomerId && isRequester
+                ? SupportTicketMessage.ForCustomer(ticket.TenantId, ticket.Id, authorCustomerId, request.Body)
+                : actor.UserId is Guid authorUserId
+                    ? new SupportTicketMessage(ticket.TenantId, ticket.Id, authorUserId, request.Body, request.IsInternal)
+                    : throw new ArgumentException("A valid message author is required.");
+        }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_message", ex.Message, null)); }
+
         db.SupportTicketMessages.Add(message);
-        var notifyUserId = ticket.RequesterUserId == actor.UserId ? ticket.AssignedToUserId : ticket.RequesterUserId;
-        if (notifyUserId is not null && notifyUserId != actor.UserId)
-            db.NotificationInbox.Add(new NotificationInboxItem(ticket.TenantId, notifyUserId.Value, null, "Support",
+        var notifyUserId = actor.CustomerId is Guid requesterCustomerId && ticket.RequesterCustomerId == requesterCustomerId
+            ? ticket.AssignedToUserId
+            : ticket.RequesterUserId == actor.UserId ? ticket.AssignedToUserId : ticket.RequesterUserId;
+        if (notifyUserId is Guid recipientUserId && recipientUserId != actor.UserId)
+            db.NotificationInbox.Add(new NotificationInboxItem(ticket.TenantId, recipientUserId, null, "Support",
                 "New support ticket reply", $"There is a new reply on: {ticket.Subject}"));
         await db.SaveChangesAsync(ct);
-        await audit.WriteAsync(ticket.TenantId, actor.UserId, "support.ticket.message_added", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
-        return Results.Created($"/api/v1/support/tickets/{ticket.Id}", new { message.Id, message.AuthorUserId, message.Body, message.IsInternal, message.CreatedAt });
+        await audit.WriteAsync(ticket.TenantId, actor.CustomerId is null ? actor.UserId : null,
+            "support.ticket.message_added", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.Created($"/api/v1/support/tickets/{ticket.Id}",
+            new { message.Id, message.AuthorUserId, message.AuthorCustomerId, message.Body, message.IsInternal, message.CreatedAt });
     }
 
     private static async Task<IResult> ChangeTicketState(Guid ticketId, ChangeWorkflowStateRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
