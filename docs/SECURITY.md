@@ -84,3 +84,16 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 - A finding must identify the tenant/branch-matched employee it concerns. A recommendation must reference that same employee-linked finding.
 - A separate HR reviewer must accept or reject the recommendation with a reason. The reviewer cannot be the recommender; a unique database constraint prevents multiple reviews. An investigation cannot close while any recommendation remains unreviewed.
 - Recommendations are human-reviewed governance records. They do not automatically terminate employment, impose discipline or calculate an automated fraud score.
+
+
+### Authentication and MFA event coverage
+
+The platform security ledger records the authentication events instrumented in the API:
+
+- Password login success/denial, including failed password verification, MFA verification denial, provider-policy denial and locked-account denial.
+- Entra login success/denial, including claim validation, identity binding, user lookup and provider-policy failures.
+- MFA enrollment started, successful MFA enablement, invalid enrollment verification, MFA disable success/denial and recovery-code regeneration success/denial.
+- Password-reset token resolution/validation failures and successful reset completion, including the number of sessions revoked.
+- Logout and explicit single/all-session revocation.
+
+The event payload is limited to stage labels, bounded counts and the correlation identifier. MFA codes, recovery codes, reset tokens, passwords, raw IPs, user email addresses and session token values are not stored. This telemetry is a reviewable security event feed, not a SIEM, anomaly detector or automatic incident response service.
