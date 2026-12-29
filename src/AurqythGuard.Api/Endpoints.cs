@@ -631,35 +631,61 @@ public static class Endpoints
     }
 
     private static async Task<IResult> Login(LoginRequest request, AppDbContext db, ITokenService tokens,
-        SessionService sessions, JwtOptions jwt, IDataProtectionProvider protection, ITenantContext tenantContext, HttpContext context, CancellationToken ct)
+        SessionService sessions, JwtOptions jwt, IDataProtectionProvider protection, ITenantContext tenantContext,
+        PlatformSecurityEventWriter securityEvents, HttpContext context, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.TenantCode) || string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+        {
+            await securityEvents.WriteAsync("identity.login.failed", "invalid_request", context, cancellationToken: ct);
             return Results.BadRequest(new ApiError("invalid_credentials", "Tenant code, email and password are required.", null));
+        }
 
         var tenantCode = request.TenantCode.Trim().ToUpperInvariant();
         var resolvedTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_tenant_code({tenantCode}) AS \"Value\"").SingleOrDefaultAsync(ct);
-        if(resolvedTenantId is null)return Results.Unauthorized();
+        if(resolvedTenantId is null)
+        {
+            await securityEvents.WriteAsync("identity.login.failed", "tenant_not_found", context, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         await tenantContext.ApplyAsync(db,resolvedTenantId.Value,ct);
         var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == resolvedTenantId.Value && x.IsActive, ct);
-        if (tenant is null) return Results.Unauthorized();
+        if (tenant is null)
+        {
+            await securityEvents.WriteAsync("identity.login.failed", "tenant_inactive", context, tenantId: resolvedTenantId.Value, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
 
         var user = await db.Users.FirstOrDefaultAsync(
             x => x.TenantId == tenant.Id && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
-        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
+        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct))
+        {
+            await securityEvents.WriteAsync("identity.login.failed", "identity_unavailable", context, tenantId: tenant.Id, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
-        if (AuthenticationPolicy.RequiresEntra(roles)) return Results.Unauthorized();
+        if (AuthenticationPolicy.RequiresEntra(roles))
+        {
+            await securityEvents.WriteAsync("identity.login.failed", "entra_required", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         var loginNow=DateTimeOffset.UtcNow;
-        if(user.IsLocked(loginNow)) return Results.Unauthorized();
+        if(user.IsLocked(loginNow))
+        {
+            await securityEvents.WriteAsync("identity.login.failed", "locked", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         if(!PasswordHashing.Verify(request.Password,user.PasswordHash))
         {
             user.RecordFailedLogin(loginNow);
             await db.SaveChangesAsync(ct);
+            await securityEvents.WriteAsync("identity.login.failed", "bad_password", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
             return Results.Unauthorized();
         }
         if(user.MfaEnabled && !await ValidateMfaCode(db,user,request.MfaCode,protection,ct))
         {
             user.RecordFailedLogin(loginNow);
             await db.SaveChangesAsync(ct);
+            await securityEvents.WriteAsync("identity.login.failed", "mfa_failed", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
             return Results.Unauthorized();
         }
 
@@ -671,6 +697,7 @@ public static class Endpoints
             context.Connection.RemoteIpAddress?.ToString(), ct);
         user.RecordLogin();
         await db.SaveChangesAsync(ct);
+        await securityEvents.WriteAsync("identity.login.succeeded", "succeeded", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
         var webClient = IsWebClient(context);
         if (webClient) SetRefreshCookie(context, issued.RawToken, refreshExpiry);
         return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
@@ -678,30 +705,47 @@ public static class Endpoints
     }
 
     private static async Task<IResult> EntraLogin(AppDbContext db, ITenantContext tenantContext, ITokenService tokens, SessionService sessions,
-        JwtOptions jwt, HttpContext context, CancellationToken ct)
+        JwtOptions jwt, PlatformSecurityEventWriter securityEvents, HttpContext context, CancellationToken ct)
     {
         var objectId = context.User.FindFirst("oid")?.Value;
         var entraTenantId = context.User.FindFirst("tid")?.Value;
-        if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(entraTenantId)) return Results.Unauthorized();
+        if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(entraTenantId))
+        {
+            await securityEvents.WriteAsync("identity.entra_login.failed", "missing_identity_claims", context, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         var resolvedTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_entra_tenant({entraTenantId}, {objectId}) AS \"Value\"").SingleOrDefaultAsync(ct);
-        if(resolvedTenantId is null)return Results.Unauthorized();
+        if(resolvedTenantId is null)
+        {
+            await securityEvents.WriteAsync("identity.entra_login.failed", "identity_unavailable", context, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         await tenantContext.ApplyAsync(db,resolvedTenantId.Value,ct);
         var user = await db.Users.FirstOrDefaultAsync(x => x.TenantId==resolvedTenantId.Value && x.EntraObjectId == objectId && x.EntraTenantId == entraTenantId && x.IsActive, ct);
-        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
+        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct))
+        {
+            await securityEvents.WriteAsync("identity.entra_login.failed", "identity_unavailable", context, tenantId: resolvedTenantId.Value, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
-        if (!AuthenticationPolicy.RequiresEntra(roles)) return Results.Forbid();
+        if (!AuthenticationPolicy.RequiresEntra(roles))
+        {
+            await securityEvents.WriteAsync("identity.entra_login.failed", "wrong_auth_provider", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
+            return Results.Forbid();
+        }
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions, user.SecurityStamp);
         var refreshExpiry = DateTimeOffset.UtcNow.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
         var issued = await sessions.CreateAsync(user.TenantId, user.Id, refreshExpiry,
             context.Request.Headers["X-Device-Id"].FirstOrDefault(), context.Request.Headers["User-Agent"].ToString(),
             context.Connection.RemoteIpAddress?.ToString(), ct);
         user.RecordLogin(); await db.SaveChangesAsync(ct);
+        await securityEvents.WriteAsync("identity.entra_login.succeeded", "succeeded", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
         SetRefreshCookie(context, issued.RawToken, refreshExpiry);
         return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt, null, null));
     }
 
     private static async Task<IResult> Refresh(RefreshRequest request, AppDbContext db, ITokenService tokens,
-        SessionService sessions, JwtOptions jwt, ITenantContext tenantContext, HttpContext context, CancellationToken ct)
+        SessionService sessions, JwtOptions jwt, ITenantContext tenantContext, PlatformSecurityEventWriter securityEvents, HttpContext context, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var customerRefreshToken = context.Request.Cookies[CustomerRefreshCookieName];
@@ -742,21 +786,33 @@ public static class Endpoints
                 accessTokenExpiresAt = now.AddMinutes(Math.Clamp(jwt.AccessTokenMinutes, 1, 15)), refreshToken = (string?)null });
         }
         var presentedRefreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
-        if (string.IsNullOrWhiteSpace(presentedRefreshToken)) return Results.Unauthorized();
+        if (string.IsNullOrWhiteSpace(presentedRefreshToken))
+        {
+            await securityEvents.WriteAsync("identity.refresh.failed", "missing_token", context, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         var rotated = await sessions.RotateAsync(presentedRefreshToken, now,
             now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
             context.Request.Headers["X-Device-Id"].FirstOrDefault(),
             context.Request.Headers["User-Agent"].ToString(),
             context.Connection.RemoteIpAddress?.ToString(), ct);
         if (!rotated.Success || string.IsNullOrWhiteSpace(rotated.ReplacedBy))
+        {
+            await securityEvents.WriteAsync("identity.refresh.failed", "rotation_rejected", context, cancellationToken: ct);
             return Results.Unauthorized();
+        }
 
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
             x => x.Id == rotated.UserId && x.TenantId == rotated.TenantId && x.IsActive, ct);
-        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
+        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct))
+        {
+            await securityEvents.WriteAsync("identity.refresh.failed", "identity_unavailable", context, tenantId: rotated.TenantId, userId: rotated.UserId, cancellationToken: ct);
+            return Results.Unauthorized();
+        }
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions, user.SecurityStamp);
         var refreshExpiry = now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
+        await securityEvents.WriteAsync("identity.refresh.succeeded", "succeeded", context, tenantId: user.TenantId, userId: user.Id, cancellationToken: ct);
         var webClient = IsWebClient(context);
         if (webClient) SetRefreshCookie(context, rotated.ReplacedBy, refreshExpiry);
         return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
@@ -871,7 +927,7 @@ public static class Endpoints
         });
     }
 
-    private static async Task<IResult> Logout(RefreshRequest request, AppDbContext db, SessionService sessions, ICurrentActor actor, HttpContext context, CancellationToken ct)
+    private static async Task<IResult> Logout(RefreshRequest request, AppDbContext db, SessionService sessions, ICurrentActor actor, PlatformSecurityEventWriter securityEvents, HttpContext context, CancellationToken ct)
     {
         if (!actor.IsAuthenticated || actor.TenantId is null) return Results.Unauthorized();
         if (actor.CustomerId is Guid customerId)
@@ -884,6 +940,7 @@ public static class Endpoints
                     x.TenantId == actor.TenantId && x.CustomerId == customerId, ct);
                 if (stored is not null && stored.Revoke(null, DateTimeOffset.UtcNow)) await db.SaveChangesAsync(ct);
             }
+            await securityEvents.WriteAsync("identity.customer_logout.succeeded", "succeeded", context, tenantId: actor.TenantId, userId: customerId, cancellationToken: ct);
             ClearCustomerRefreshCookie(context);
             return Results.NoContent();
         }
@@ -891,6 +948,7 @@ public static class Endpoints
         var refreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
         if (!string.IsNullOrWhiteSpace(refreshToken))
             await sessions.RevokeAsync(refreshToken, actor.TenantId.Value, actor.UserId.Value, DateTimeOffset.UtcNow, ct);
+        await securityEvents.WriteAsync("identity.logout.succeeded", "succeeded", context, tenantId: actor.TenantId, userId: actor.UserId, cancellationToken: ct);
         ClearRefreshCookie(context);
         return Results.NoContent();
     }
