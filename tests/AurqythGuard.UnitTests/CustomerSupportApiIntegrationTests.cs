@@ -8,6 +8,8 @@ using AurqythGuard.Domain.Customers;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using AurqythGuard.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -23,12 +25,15 @@ public sealed class CustomerSupportApiIntegrationTests : IClassFixture<WebApplic
 
     public CustomerSupportApiIntegrationTests(WebApplicationFactory<Program> factory)
     {
-        _factory = factory;
+        _factory = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:SigningKey"] = SigningKey,
+                ["Jwt:Issuer"] = "AurqythGuard",
+                ["Jwt:Audience"] = "AurqythGuardClients"
+            })));
         _setupConnection = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
         _runtimeConnection = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
-        Environment.SetEnvironmentVariable("Jwt__SigningKey", SigningKey);
-        Environment.SetEnvironmentVariable("Jwt__Issuer", "AurqythGuard");
-        Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
     }
 
     [Fact]
@@ -148,22 +153,17 @@ public sealed class CustomerSupportApiIntegrationTests : IClassFixture<WebApplic
 
     private HttpClient CreateCustomerClient(Guid customerId, Guid tenantId)
     {
-        var claims = new[]
+        var tokenService = new TokenService(new JwtOptions
         {
-            new Claim(JwtRegisteredClaimNames.Sub, customerId.ToString()),
-            new Claim("tenant_id", tenantId.ToString()),
-            new Claim("customer_id", customerId.ToString()),
-            new Claim("customer_portal", "true"),
-            new Claim(ClaimTypes.Role, "Customer"),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-        };
-        var credentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)),
-            SecurityAlgorithms.HmacSha256);
-        var token = new JwtSecurityToken("AurqythGuard", "AurqythGuardClients", claims,
-            DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddMinutes(5), credentials);
+            Issuer = "AurqythGuard",
+            Audience = "AurqythGuardClients",
+            SigningKey = SigningKey,
+            AccessTokenMinutes = 15,
+            RefreshTokenDays = 30
+        });
+        var token = tokenService.CreateCustomerAccessToken(customerId, tenantId);
         var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(token));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }
 }
