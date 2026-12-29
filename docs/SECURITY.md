@@ -30,7 +30,7 @@
 - Local document storage is single-node only. Multi-node production needs private object storage, malware scanning, retention/deletion policy and encrypted backups.
 - PostgreSQL row-level security is enabled by ordered migrations 019–021 for tenant tables and the isolated notification worker; migrations 022–041 add RLS/role policies for onboarding, platform support/billing, Razorpay, employee-mobile data, payroll structures/tax configuration and notification preference worker access. CI applies these migrations and verifies runtime-role grants and employee-mobile policies. `PostgresTenantIsolationTests` exercises fail-closed tenant reads, cross-tenant update/insert denial, pooled-session cleanup and least-privilege table access. Apply the migrations to each real database as the schema owner before starting the API; CI validation does not migrate an operator-managed database.
 - Audit writes cover key workflows but must be expanded to every privileged mutation, identity/security event and administrative read where policy requires.
-- Database changes are maintained as ordered SQL migration files (001–041), not as an automatically tracked EF migration runner. Fresh-volume initialization applies 001–018; migrations 019–041 must be applied in order by the schema owner. Existing databases need a backup, explicit migration-state verification and a tested forward/rollback procedure before production upgrades.
+- Database changes are maintained as ordered SQL migration files (001–042), not as an automatically tracked EF migration runner. Fresh-volume initialization applies 001–018; migrations 019–042 must be applied in order by the schema owner. Existing databases need a backup, explicit migration-state verification and a tested forward/rollback procedure before production upgrades.
 - Configure a real TLS reverse proxy, trusted proxy IPs, secret manager, encrypted backups, observability, restore drills, load testing and penetration testing.
 - Validate concurrency for QR redemption, invitation acceptance, password reset consumption and expense/payroll transitions with PostgreSQL race tests.
 
@@ -107,14 +107,28 @@ The event payload is limited to stage labels, bounded counts and the correlation
 - The pending queue and HR evidence download are restricted to the user's tenant and authorized branches. The recommendation author is excluded. Evidence download remains SHA-256 verified and appends a custody event.
 
 
-## Current release-control boundary (migrations 038–041)
+## Current release-control boundary (migrations 038–042)
 
 - Migration 038 adds document retention deadlines and the narrowly scoped retention-worker policy. The API supports the retention execution workflow; target Azure lifecycle, malware-scanner and deletion acceptance still require real environment tests.
 - Migration 039 adds platform announcement lifecycle and tenant/user acknowledgement isolation. Platform publishing is separate from tenant read/acknowledgement permissions.
 - Migration 040 adds the platform security event ledger, internal compliance evidence register, investigation evidence hashes/custody events, employee-linked findings and one-time independent decision reviews. Legacy evidence is explicitly marked `LegacyUnverified`; historical digests are never fabricated.
 - Migration 041 grants the dedicated `investigation.decisions.review` permission. Pending decision listing and evidence download are tenant/branch scoped, exclude self-review and do not grant general `support.investigate`.
-- The backend CI on the current main commit applies migrations 001–041, verifies applicable RLS and grants, builds Release, runs the complete test suite, verifies PostgreSQL backup/restore and validates the production container/Compose configuration. These results are disposable-CI evidence, not a migration or security attestation for an operator-managed database.
+- The backend CI on the current main commit applies migrations 001–042, verifies applicable RLS and grants, builds Release, runs the complete test suite, verifies PostgreSQL backup/restore and validates the production container/Compose configuration. These results are disposable-CI evidence, not a migration or security attestation for an operator-managed database.
 - Azure Blob uses `DefaultAzureCredential` and a configured HTTPS Blob service URI; do not provision or document a storage-account connection string as the production authentication mechanism.
 - External FCM/APNs/email/SMS delivery, Razorpay Test Mode, KMS/key protection, production SIEM export, independent penetration testing and live tenant/branch integration acceptance remain separate gates.
 
 The security event feed, internal compliance register and investigation governance features are control surfaces. None of them independently establishes external certification, statutory compliance, a qualified electronic signature or an automated fraud determination.
+
+
+## Customer-owned support principal isolation (migration 042)
+
+- Support tickets store exactly one requester identity: `requester_user_id` for an employee/staff user or `requester_customer_id` for a customer. Support messages similarly store exactly one author identity. Database CHECK constraints enforce this invariant, and foreign keys reference the matching `users` or `customers` record.
+- A customer-created ticket branch is derived from the active customer record in the same tenant. A branch ID supplied by the browser is accepted only when it equals that derived branch. Customer-created requests do not pass through the workforce branch-access resolver because customers have no employee identity; the customer's own branch binding is the scope boundary.
+- Customers can list only their tickets, read their own ticket and public conversation, and add non-internal replies. They cannot read the staff queue or use assignment, internal notes, state management or investigation actions.
+- Staff retain the existing `support.read`, `support.manage` and `support.investigate` permission boundaries. Legacy staff/employee tickets and messages remain user-owned and valid after the migration.
+- Customer messages are not assigned a synthetic user ID. The platform currently does not send an in-app notification to a customer when staff replies; that requires a customer-specific notification channel and is not implied by this ticket workflow.
+
+
+## Customer portal session validation
+
+Customer portal JWTs are a distinct principal type. The tenant subscription middleware validates the signed `customer_id` against the token subject and requires an active customer row within the same `tenant_id`. It does not require or fabricate a workforce `security_stamp`, and it does not populate the workforce `app.user_id` RLS setting. Tenant subscription state is still enforced for customer requests. `CurrentActor.UserId` is null for customer portal principals; customer endpoints must use `CustomerId` and must not treat a customer identifier as a workforce user identifier.

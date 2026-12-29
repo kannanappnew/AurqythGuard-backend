@@ -113,9 +113,11 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Routes | GET/POST | /routes | route.read / route.manage |
 | Route stops | GET/POST | /routes/{routeId}/stops | route.read / route.manage |
 | Route lifecycle | PATCH | /routes/{routeId}/state, /stops/{stopId}/state | Authenticated + route permissions |
-| Support tickets | GET/POST | /support/tickets, /support/tickets/me | Authenticated; queue requires support.read |
-| Support ticket detail | GET | /support/tickets/{ticketId} | Authenticated + tenant/branch scope |
-| Support ticket messages | POST | /support/tickets/{ticketId}/messages | Authenticated + ticket scope |
+| Support tickets | POST | /support/tickets | Authenticated requester; employees are bound to their home branch, customers are bound to the active customer record branch; client branch IDs cannot override either binding |
+| Support tickets | GET | /support/tickets/me | Authenticated requester; returns only tickets created by the current employee or customer principal |
+| Support tickets | GET | /support/tickets | support.read; branch-scoped staff queue |
+| Support ticket detail | GET | /support/tickets/{ticketId} | Requester-owned customer/employee or staff with support.read and branch scope |
+| Support ticket messages | POST | /support/tickets/{ticketId}/messages | Requester or support staff; requesters cannot post internal messages and closed tickets reject requester replies |
 | Support ticket workflow | PATCH | /support/tickets/{ticketId}/assignment, /state | support.manage |
 | Support investigations | POST | /support/tickets/{ticketId}/investigations | support.investigate |
 | Support investigations | GET | /support/investigations, /support/investigations/{investigationId} | support.investigate |
@@ -329,3 +331,19 @@ The platform security event feed receives the instrumented password/Entra login,
 - `GET /api/v1/support/investigation-decisions/pending` — requires `investigation.decisions.review`; returns only outstanding recommendations from branches within the reviewer's authorized scope and excludes the current reviewer's own recommendations. Results include investigation title, subject employee, finding, proposed recommendation, rationale, recommender identifier and evidence metadata. It does not grant the full investigation workspace.
 - `GET /api/v1/support/investigation-decisions/{decisionId}/evidence/{entryId}` — requires `investigation.decisions.review`; downloads evidence only for an outstanding recommendation, using branch scope, SHA-256 verification, private no-store headers and an append-only custody event. Evidence downloads are blocked after the recommendation has been reviewed.
 - `POST /api/v1/support/investigation-decisions/{decisionId}/review` — requires `investigation.decisions.review`; validates the same tenant and branch scope, prevents self-review and stores one immutable accept/reject review with a mandatory rationale.
+
+
+### Customer-owned support requests
+
+- Customer portal access tokens identify the customer in both the subject and `customer_id` claim. The authenticated customer can create a request through `POST /support/tickets`; the API derives the branch from that active customer record and rejects any conflicting client-supplied branch.
+- Customers list their own requests through `GET /support/tickets/me`, open a specific owned request with `GET /support/tickets/{ticketId}` and reply through `POST /support/tickets/{ticketId}/messages`.
+- The customer token does not receive `support.read`, `support.manage` or `support.investigate`. Staff queue, assignment, internal messages and investigation operations remain permission-gated.
+
+
+## Customer-owned support tickets (migration 042)
+
+- `POST /api/v1/support/tickets` accepts a customer portal principal. The API resolves the customer record using the signed `customer_id` claim, requires the customer to be active, derives its branch from that record, and rejects a conflicting branch ID in the request.
+- `GET /api/v1/support/tickets/me` returns tickets associated with the authenticated customer identity; employee/staff callers continue to receive their user-owned tickets.
+- `GET /api/v1/support/tickets/{ticketId}` and `POST /api/v1/support/tickets/{ticketId}/messages` authorize the requester against either the owning user or owning customer identity. Customer principals can only see public messages and cannot create internal notes.
+- Customer requesters and customer message authors are stored in dedicated nullable `requester_customer_id` and `author_customer_id` columns. A database constraint requires exactly one of the user/customer IDs for every ticket and message. No synthetic user account is created.
+- The customer principal does not receive `support.read`, `support.manage` or `support.investigate`. Staff queue/assignment/investigation operations remain behind existing permissions and branch access.

@@ -7,9 +7,21 @@ public sealed class SupportTicket : Entity
     private SupportTicket() { }
     public SupportTicket(Guid tenantId, Guid branchId, Guid requesterUserId, Guid? requesterEmployeeId,
         string subject, string description, string category, string priority)
+        : this(tenantId, branchId, requesterUserId, null, requesterEmployeeId,
+            subject, description, category, priority) { }
+
+    public SupportTicket(Guid tenantId, Guid branchId, Guid requesterCustomerId,
+        string subject, string description, string category, string priority)
+        : this(tenantId, branchId, null, requesterCustomerId, null,
+            subject, description, category, priority) { }
+
+    private SupportTicket(Guid tenantId, Guid branchId, Guid? requesterUserId, Guid? requesterCustomerId,
+        Guid? requesterEmployeeId, string subject, string description, string category, string priority)
     {
-        if (tenantId == Guid.Empty || branchId == Guid.Empty || requesterUserId == Guid.Empty)
-            throw new ArgumentException("Tenant, branch and requester are required.");
+        if (tenantId == Guid.Empty || branchId == Guid.Empty ||
+            (requesterUserId is null) == (requesterCustomerId is null) ||
+            requesterUserId == Guid.Empty || requesterCustomerId == Guid.Empty)
+            throw new ArgumentException("Tenant, branch and exactly one requester identity are required.");
         if (string.IsNullOrWhiteSpace(subject) || subject.Trim().Length > 180)
             throw new ArgumentException("A subject up to 180 characters is required.");
         if (string.IsNullOrWhiteSpace(description) || description.Trim().Length > 5000)
@@ -19,12 +31,14 @@ public sealed class SupportTicket : Entity
         if (priority is not "Low" and not "Normal" and not "High" and not "Urgent")
             throw new ArgumentException("Priority must be Low, Normal, High or Urgent.");
         TenantId = tenantId; BranchId = branchId; RequesterUserId = requesterUserId;
-        RequesterEmployeeId = requesterEmployeeId; Subject = subject.Trim(); Description = description.Trim();
-        Category = category.Trim(); Priority = priority; Status = "Open";
+        RequesterCustomerId = requesterCustomerId; RequesterEmployeeId = requesterEmployeeId;
+        Subject = subject.Trim(); Description = description.Trim(); Category = category.Trim();
+        Priority = priority; Status = "Open";
     }
     public Guid TenantId { get; private set; }
     public Guid BranchId { get; private set; }
-    public Guid RequesterUserId { get; private set; }
+    public Guid? RequesterUserId { get; private set; }
+    public Guid? RequesterCustomerId { get; private set; }
     public Guid? RequesterEmployeeId { get; private set; }
     public Guid? AssignedToUserId { get; private set; }
     public string Subject { get; private set; } = "";
@@ -59,14 +73,30 @@ public sealed class SupportTicketMessage : Entity
 {
     private SupportTicketMessage() { }
     public SupportTicketMessage(Guid tenantId, Guid ticketId, Guid authorUserId, string body, bool isInternal)
+        : this(tenantId, ticketId, authorUserId, null, body, isInternal) { }
+
+    private SupportTicketMessage(Guid tenantId, Guid ticketId, Guid? authorUserId, Guid? authorCustomerId,
+        string body, bool isInternal)
     {
-        if (tenantId == Guid.Empty || ticketId == Guid.Empty || authorUserId == Guid.Empty) throw new ArgumentException("Tenant, ticket and author are required.");
-        if (string.IsNullOrWhiteSpace(body) || body.Trim().Length > 5000) throw new ArgumentException("Message is required and must not exceed 5000 characters.");
-        TenantId = tenantId; TicketId = ticketId; AuthorUserId = authorUserId; Body = body.Trim(); IsInternal = isInternal;
+        if (tenantId == Guid.Empty || ticketId == Guid.Empty ||
+            (authorUserId is null) == (authorCustomerId is null) ||
+            authorUserId == Guid.Empty || authorCustomerId == Guid.Empty)
+            throw new ArgumentException("Tenant, ticket and exactly one message author are required.");
+        if (string.IsNullOrWhiteSpace(body) || body.Trim().Length > 5000)
+            throw new ArgumentException("Message is required and must not exceed 5000 characters.");
+        if (authorCustomerId is not null && isInternal)
+            throw new ArgumentException("Customer messages cannot be internal.");
+        TenantId = tenantId; TicketId = ticketId; AuthorUserId = authorUserId;
+        AuthorCustomerId = authorCustomerId; Body = body.Trim(); IsInternal = isInternal;
     }
+
+    public static SupportTicketMessage ForCustomer(Guid tenantId, Guid ticketId, Guid customerId, string body) =>
+        new(tenantId, ticketId, null, customerId, body, isInternal: false);
+
     public Guid TenantId { get; private set; }
     public Guid TicketId { get; private set; }
-    public Guid AuthorUserId { get; private set; }
+    public Guid? AuthorUserId { get; private set; }
+    public Guid? AuthorCustomerId { get; private set; }
     public string Body { get; private set; } = "";
     public bool IsInternal { get; private set; }
 }
