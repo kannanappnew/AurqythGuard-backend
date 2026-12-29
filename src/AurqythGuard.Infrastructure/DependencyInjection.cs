@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<ITokenService, TokenService>();
         services.AddScoped<SessionService>();
         services.AddScoped<AuditWriter>();
+        services.AddScoped<PlatformSecurityEventWriter>();
         var documentProvider = configuration["Documents:Provider"] ?? "local";
         if (string.Equals(documentProvider, "azure", StringComparison.OrdinalIgnoreCase))
         {
