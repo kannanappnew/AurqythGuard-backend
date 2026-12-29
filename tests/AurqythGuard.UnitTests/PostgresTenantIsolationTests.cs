@@ -90,6 +90,12 @@ public sealed class PostgresTenantIsolationTests
                 Assert.Equal(0, await crossTenantUpdate.ExecuteNonQueryAsync());
             }
 
+            await using (var controlsRead = new NpgsqlCommand(
+                "SELECT count(*) FROM public.compliance_controls WHERE code = 'AG-SEC-001'", app, transaction))
+            {
+                Assert.Equal(1L, (long)(await controlsRead.ExecuteScalarAsync())!);
+            }
+
             await using (var crossTenantInsert = new NpgsqlCommand("""
                 INSERT INTO public.branches
                   (id, created_at, updated_at, version, tenant_id, name, code, time_zone_id, is_active)
@@ -243,11 +249,6 @@ public sealed class PostgresTenantIsolationTests
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, exception.SqlState);
             }
 
-            await using (var controlsRead = new NpgsqlCommand(
-                "SELECT count(*) FROM public.compliance_controls WHERE code = 'AG-SEC-001'", app, transaction))
-            {
-                Assert.Equal(1L, (long)(await controlsRead.ExecuteScalarAsync())!);
-            }
             await transaction.RollbackAsync();
         }
         finally
