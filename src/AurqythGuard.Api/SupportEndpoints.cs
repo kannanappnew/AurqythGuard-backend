@@ -110,7 +110,14 @@ public static class SupportEndpoints
         if (!string.IsNullOrWhiteSpace(priority)) query = query.Where(x => x.Priority == priority);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.UpdatedAt).Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new { x.Id, x.BranchId, x.RequesterUserId, x.RequesterCustomerId, x.RequesterEmployeeId, x.AssignedToUserId, x.Subject, x.Category, x.Priority, x.Status, x.CreatedAt, x.UpdatedAt })
+            .Select(x => new
+            {
+                x.Id, x.BranchId, x.RequesterUserId, x.RequesterCustomerId, x.RequesterEmployeeId,
+                requesterName = x.RequesterCustomerId == null ? null : db.Customers.AsNoTracking()
+                    .Where(customer => customer.Id == x.RequesterCustomerId && customer.TenantId == x.TenantId)
+                    .Select(customer => customer.FullName).FirstOrDefault(),
+                x.AssignedToUserId, x.Subject, x.Category, x.Priority, x.Status, x.CreatedAt, x.UpdatedAt
+            })
             .ToListAsync(ct);
         return Results.Ok(new { page, pageSize, total, items });
     }
@@ -133,13 +140,26 @@ public static class SupportEndpoints
             ? ticket.RequesterCustomerId == customerId
             : ticket.RequesterUserId == actor.UserId;
         if (!canManage && !isRequester) return Results.NotFound();
+        var requesterCustomerName = ticket.RequesterCustomerId is Guid requesterCustomerId
+            ? await db.Customers.AsNoTracking().Where(customer => customer.Id == requesterCustomerId && customer.TenantId == tenantId)
+                .Select(customer => customer.FullName).FirstOrDefaultAsync(ct)
+            : null;
         var messages = await db.SupportTicketMessages.AsNoTracking()
             .Where(x => x.TenantId == tenantId && x.TicketId == ticketId && (canManage || !x.IsInternal))
             .OrderBy(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.AuthorUserId, x.AuthorCustomerId, x.Body, x.IsInternal, x.CreatedAt }).ToListAsync(ct);
+            .Select(x => new
+            {
+                x.Id, x.AuthorUserId, x.AuthorCustomerId,
+                authorName = x.AuthorCustomerId == null ? null : db.Customers.AsNoTracking()
+                    .Where(customer => customer.Id == x.AuthorCustomerId && customer.TenantId == x.TenantId)
+                    .Select(customer => customer.FullName).FirstOrDefault(),
+                x.Body, x.IsInternal, x.CreatedAt
+            }).ToListAsync(ct);
         var investigations = canManage ? await db.SupportInvestigations.AsNoTracking().Where(x => x.TenantId == tenantId && x.TicketId == ticketId)
             .Select(x => (object)new { x.Id, x.Title, x.Status, x.CreatedAt }).ToListAsync(ct) : new List<object>();
-        return Results.Ok(new { ticket = new { ticket.Id, ticket.BranchId, ticket.RequesterUserId, ticket.RequesterCustomerId, ticket.AssignedToUserId, ticket.Subject, ticket.Description, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt, ticket.UpdatedAt }, messages, investigations });
+        return Results.Ok(new { ticket = new { ticket.Id, ticket.BranchId, ticket.RequesterUserId, ticket.RequesterCustomerId,
+            requesterName = requesterCustomerName, ticket.AssignedToUserId, ticket.Subject, ticket.Description,
+            ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt, ticket.UpdatedAt }, messages, investigations });
     }
 
     private static async Task<IResult> AddMessage(Guid ticketId, AddSupportMessageRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
