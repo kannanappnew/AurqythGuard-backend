@@ -322,7 +322,8 @@ public sealed class PostgresTenantIsolationTests
                         'role_permissions', 'tenants', 'permissions',
                         'subscription_plans', 'platform_audit_entries', 'tenant_onboarding_applications',
                         'support_tickets', 'support_ticket_messages', 'billing_invoices', 'billing_payments', 'razorpay_payment_orders', 'razorpay_webhook_events',
-                        'platform_announcements', 'platform_announcement_acknowledgements'
+                        'platform_announcements', 'platform_announcement_acknowledgements',
+                        'platform_security_events'
                     ))
             )
             ORDER BY role_name, relation_name;
