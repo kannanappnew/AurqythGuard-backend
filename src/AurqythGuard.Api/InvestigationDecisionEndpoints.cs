@@ -13,15 +13,15 @@ public static class InvestigationDecisionEndpoints
     {
         var api = app.MapGroup("/api/v1");
         api.MapGet("/support/investigation-decisions/pending", ListPendingHrReviews)
-            .RequireAuthorization("permission:hr.manage");
+            .RequireAuthorization("permission:investigation.decisions.review");
         api.MapGet("/support/investigation-decisions/{decisionId:guid}/evidence/{entryId:guid}", DownloadPendingDecisionEvidence)
-            .RequireAuthorization("permission:hr.manage");
+            .RequireAuthorization("permission:investigation.decisions.review");
         api.MapGet("/support/investigations/{investigationId:guid}/decisions", ListDecisions)
             .RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigations/{investigationId:guid}/decisions", CreateDecision)
             .RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigation-decisions/{decisionId:guid}/review", ReviewDecision)
-            .RequireAuthorization("permission:hr.manage");
+            .RequireAuthorization("permission:investigation.decisions.review");
         return app;
     }
 
