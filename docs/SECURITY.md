@@ -127,3 +127,8 @@ The security event feed, internal compliance register and investigation governan
 - Customers can list only their tickets, read their own ticket and public conversation, and add non-internal replies. They cannot read the staff queue or use assignment, internal notes, state management or investigation actions.
 - Staff retain the existing `support.read`, `support.manage` and `support.investigate` permission boundaries. Legacy staff/employee tickets and messages remain user-owned and valid after the migration.
 - Customer messages are not assigned a synthetic user ID. The platform currently does not send an in-app notification to a customer when staff replies; that requires a customer-specific notification channel and is not implied by this ticket workflow.
+
+
+## Customer portal session validation
+
+Customer portal JWTs are a distinct principal type. The tenant subscription middleware validates the signed `customer_id` against the token subject and requires an active customer row within the same `tenant_id`. It does not require or fabricate a workforce `security_stamp`, and it does not populate the workforce `app.user_id` RLS setting. Tenant subscription state is still enforced for customer requests. `CurrentActor.UserId` is null for customer portal principals; customer endpoints must use `CustomerId` and must not treat a customer identifier as a workforce user identifier.
