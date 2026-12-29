@@ -290,3 +290,9 @@ Document template governance: versions are immutable and sequential per tenant/c
 - GET /api/v1/announcements returns only current published, not-expired announcements targeted to the authenticated tenant or all tenants. The response includes whether the authenticated user has acknowledged each announcement.
 - POST /api/v1/announcements/{announcementId}/acknowledge records an idempotent per-user acknowledgement. Draft, archived, expired and other-tenant-targeted announcements are neither visible nor acknowledgeable.
 - PostgreSQL RLS restricts tenant API reads to eligible published announcements and acknowledgement records to the current tenant and authenticated user. The tenant API role cannot create or update platform announcements.
+## Platform security telemetry (migration 040)
+
+- Platform administrators can query `GET /api/v1/platform/security/events` with optional `eventType`, `outcome`, `clientType`, `tenantId`, `from`, `to`, `page` and `pageSize` filters. The default window is 30 days; maximum range is 90 days and page size is capped at 100.
+- `GET /api/v1/platform/security/summary` returns successful/non-success totals, event-type/outcome/client breakdowns and daily volume for the selected window.
+- The authentication pipeline records redacted password login success/failure, Entra login success/failure, refresh success/failure and logout events. It stores only tenant/user identifiers, event type, outcome, client type, bounded user-agent and correlation ID; credentials, OTPs, refresh tokens, request bodies and raw IP addresses are excluded.
+- Telemetry is append-only. PostgreSQL RLS and grants allow only the separately credentialed platform role to read/insert. Tenant API and notification worker roles have no table access; update/delete are revoked.
