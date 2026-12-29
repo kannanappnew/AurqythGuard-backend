@@ -34,7 +34,7 @@ The APIs provide real tenant-, branch- and employee-scoped workflows, but some p
 
 Production release gates remain open:
 
-1. Apply migrations 019–041 to each operator-managed database as the schema owner after the initial 001–018 schema; verify migration state, RLS, runtime grants, backup and restore. CI applies the full chain to a disposable PostgreSQL service, not to a customer database.
+1. Apply migrations 019–042 to each operator-managed database as the schema owner after the initial 001–018 schema; verify migration state, RLS, runtime grants, backup and restore. CI applies the full chain to a disposable PostgreSQL service, not to a customer database.
 2. Complete remaining PostgreSQL race/concurrency coverage for the full MFA recovery, invitation, QR, attendance, onboarding, payroll and expense lifecycle matrix.
 3. Configure Razorpay Test Mode credentials and webhook secret; execute and record captured, failed, duplicate, replayed and mismatched-order/amount/currency test transactions.
 4. Configure a trusted notification receiver plus real FCM/APNs/email/SMS providers, credentials, delivery receipts and preference suppression. The in-repository webhook adapter alone does not deliver notifications to users.
@@ -60,7 +60,7 @@ dotnet test AurqythGuard.sln -c Release
 dotnet run --project src/AurqythGuard.Api
 ```
 
-The schema is maintained as ordered SQL migration files, not an automatically tracked EF migration runner. Fresh-volume initialization applies migrations 001–018; migrations 019–041 and upgrades to existing databases require a deliberate schema-owner procedure, backup and migration-state verification.
+The schema is maintained as ordered SQL migration files, not an automatically tracked EF migration runner. Fresh-volume initialization applies migrations 001–018; migrations 019–042 and upgrades to existing databases require a deliberate schema-owner procedure, backup and migration-state verification.
 
 ## Notification delivery
 
@@ -69,3 +69,6 @@ The default sender is a logging adapter and does not deliver end-user push, emai
 ## Mobile application boundary
 
 The Flutter employee/manager client is maintained separately in [AurqythGuard-Flutter](https://github.com/kannanappnew/AurqythGuard-Flutter). Its current mainline includes the employee and manager workflows, encrypted offline attendance outbox, permission-gated manager routes and location-consent enforcement. Android analysis/tests/debug build are validated in CI; iOS simulator execution and authenticated paired staging acceptance remain release gates.
+
+
+Customer portal support uses a distinct customer identity reference in support tickets and replies. Migration 042 adds the customer requester/author columns while preserving all legacy user-owned staff and employee tickets. The customer can only see and reply to its own ticket; the API derives its branch from the active customer record and rejects a conflicting branch supplied by the browser.
