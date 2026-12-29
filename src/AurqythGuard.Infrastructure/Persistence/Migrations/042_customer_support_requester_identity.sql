@@ -24,7 +24,7 @@ CREATE INDEX IF NOT EXISTS ix_support_tickets_tenant_customer_requester
     ON public.support_tickets (tenant_id, requester_customer_id, created_at DESC)
     WHERE requester_customer_id IS NOT NULL;
 
-DO $
+DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
@@ -35,7 +35,7 @@ BEGIN
             ADD CONSTRAINT ck_support_ticket_customer_has_no_employee
             CHECK (requester_customer_id IS NULL OR requester_employee_id IS NULL);
     END IF;
-END $;
+END $$;
 
 ALTER TABLE public.support_ticket_messages
     ALTER COLUMN author_user_id DROP NOT NULL;
@@ -61,7 +61,7 @@ CREATE INDEX IF NOT EXISTS ix_support_messages_tenant_customer_author
     ON public.support_ticket_messages (tenant_id, author_customer_id, created_at DESC)
     WHERE author_customer_id IS NOT NULL;
 
-DO $
+DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
@@ -72,4 +72,4 @@ BEGIN
             ADD CONSTRAINT ck_support_message_customer_not_internal
             CHECK (author_customer_id IS NULL OR NOT is_internal);
     END IF;
-END $;
+END $$;
