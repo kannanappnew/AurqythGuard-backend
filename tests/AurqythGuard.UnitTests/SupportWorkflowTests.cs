@@ -13,6 +13,21 @@ public sealed class SupportWorkflowTests
     }
 
     [Fact]
+    public void CustomerRequesterCanOwnTicketWithoutAnEmployeeIdentity()
+    {
+        var tenantId = Guid.NewGuid();
+        var assignedBranchId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+
+        var ticket = new SupportTicket(tenantId, assignedBranchId, customerId, null,
+            "Question about a visit", "Please confirm the scheduled visit.", "Visit", "Normal");
+
+        Assert.Equal(customerId, ticket.RequesterUserId);
+        Assert.Null(ticket.RequesterEmployeeId);
+        Assert.Equal(assignedBranchId, ticket.BranchId);
+    }
+
+    [Fact]
     public void Ticket_enforces_valid_state_transitions()
     {
         var ticket = CreateTicket();
