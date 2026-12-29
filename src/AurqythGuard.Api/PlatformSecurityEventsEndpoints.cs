@@ -76,7 +76,7 @@ public static class PlatformSecurityEventsEndpoints
         var range = Range(from, to, out var error);
         if (error is not null) return error;
         var query = db.PlatformSecurityEvents.AsNoTracking()
-            .Where(x => x.CreatedAt >= range!.Value.Start && x.CreatedAt <= range.End);
+            .Where(x => x.CreatedAt >= range.Start && x.CreatedAt <= range.End);
         var total = await query.CountAsync(ct);
         var denied = await query.CountAsync(x => x.Outcome == "Denied", ct);
         var failures = await query.CountAsync(x => x.Outcome == "Failure", ct);
