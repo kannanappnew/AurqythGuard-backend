@@ -37,6 +37,20 @@ public sealed class InvestigationGovernanceRecordTests
     }
 
     [Fact]
+    public void Evidence_record_moves_from_verified_to_integrity_mismatch_once()
+    {
+        var record = new InvestigationEvidenceRecord(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), Guid.NewGuid(), "private-object.bin", "evidence.pdf", "application/pdf",
+            1024, new string('A', 64));
+
+        Assert.Equal("Verified", record.IntegrityStatus);
+        record.MarkIntegrityMismatch();
+        Assert.Equal("IntegrityMismatch", record.IntegrityStatus);
+        record.MarkIntegrityMismatch();
+        Assert.Equal("IntegrityMismatch", record.IntegrityStatus);
+    }
+
+    [Fact]
     public void HR_review_must_have_a_decision_and_reason()
     {
         var review = new InvestigationDecisionReview(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
