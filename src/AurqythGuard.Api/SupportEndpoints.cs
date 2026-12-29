@@ -110,7 +110,7 @@ public static class SupportEndpoints
         if (!string.IsNullOrWhiteSpace(priority)) query = query.Where(x => x.Priority == priority);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.UpdatedAt).Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new { x.Id, x.BranchId, x.RequesterUserId, x.RequesterEmployeeId, x.AssignedToUserId, x.Subject, x.Category, x.Priority, x.Status, x.CreatedAt, x.UpdatedAt })
+            .Select(x => new { x.Id, x.BranchId, x.RequesterUserId, x.RequesterCustomerId, x.RequesterEmployeeId, x.AssignedToUserId, x.Subject, x.Category, x.Priority, x.Status, x.CreatedAt, x.UpdatedAt })
             .ToListAsync(ct);
         return Results.Ok(new { page, pageSize, total, items });
     }
