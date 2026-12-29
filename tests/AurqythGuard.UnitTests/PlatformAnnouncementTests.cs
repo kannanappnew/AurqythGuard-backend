@@ -41,8 +41,9 @@ public sealed class PlatformAnnouncementTests
     public void ArchivedAnnouncementCannotBePublished()
     {
         var announcement = CreateAnnouncement();
+        announcement.Publish(DateTimeOffset.UtcNow);
         announcement.Archive();
-        Assert.Throws<InvalidOperationException>(() => announcement.Publish(DateTimeOffset.UtcNow));
+        Assert.Throws<InvalidOperationException>(() => announcement.Publish(DateTimeOffset.UtcNow.AddMinutes(1)));
     }
 
     [Fact]
