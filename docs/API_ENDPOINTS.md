@@ -277,3 +277,16 @@ Employee workspace and push-registration data are stored in the tenant-scoped ta
 
 
 Document template governance: versions are immutable and sequential per tenant/code. Creating a new version atomically retires the previous active version; a partial unique index permits at most one active version per tenant/code. Retired versions remain available for existing assignment snapshots and audit history.
+
+## Platform announcements (migration 039)
+
+- Platform administrators authenticated through the Entra platform-admin policy can create announcement drafts with optional tenant targeting, title, body, severity (Info, Warning, Critical) and expiry; publish drafts; archive announcements; and list/filter all announcements.
+- Authenticated tenant users can list only currently published, not-expired announcements targeted to their tenant or all tenants. The response indicates whether the signed-in user has acknowledged each announcement.
+- POST /api/v1/announcements/{announcementId}/acknowledge records an idempotent, user-specific acknowledgement. Draft, archived, expired and other-tenant-targeted announcements are not visible or acknowledgeable.
+- PostgreSQL RLS permits the tenant API role to read eligible published announcements and to insert/read acknowledgement rows for its tenant only. It cannot create or modify platform announcements. The platform role can administer the announcement lifecycle.
+## Platform announcements (migration 039)
+
+- Platform administrators authenticated through the Entra platform-admin policy can create announcement drafts with optional tenant targeting, title, body, severity (Info, Warning, Critical) and expiry; publish drafts; archive published announcements; and list/filter all platform announcements.
+- GET /api/v1/announcements returns only current published, not-expired announcements targeted to the authenticated tenant or all tenants. The response includes whether the authenticated user has acknowledged each announcement.
+- POST /api/v1/announcements/{announcementId}/acknowledge records an idempotent per-user acknowledgement. Draft, archived, expired and other-tenant-targeted announcements are neither visible nor acknowledgeable.
+- PostgreSQL RLS restricts tenant API reads to eligible published announcements and acknowledgement records to the current tenant and authenticated user. The tenant API role cannot create or update platform announcements.
