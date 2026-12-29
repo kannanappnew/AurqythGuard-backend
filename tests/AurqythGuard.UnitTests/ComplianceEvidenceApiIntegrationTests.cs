@@ -87,6 +87,13 @@ public sealed class ComplianceEvidenceApiIntegrationTests : IClassFixture<WebApp
             using var adminB = CreateClientFor(userB, tenantB.Id, employeeB.Id,
                 "documents.read", "documents.manage", "branch.access.all");
 
+            using var branchResponse = await adminA.GetAsync("/api/v1/compliance/branches");
+            Assert.Equal(HttpStatusCode.OK, branchResponse.StatusCode);
+            using var branchJson = await branchResponse.Content.ReadFromJsonAsync<BranchListResponse>();
+            Assert.NotNull(branchJson);
+            Assert.Contains(branchJson.Items, branch => branch.Id == branchA.Id);
+            Assert.DoesNotContain(branchJson.Items, branch => branch.Id == branchB.Id);
+
             var pdf = Encoding.ASCII.GetBytes("%PDF-1.7\nAurqythGuard compliance evidence integration test\n%%EOF");
             using var badContent = new MultipartFormDataContent();
             var badPart = new ByteArrayContent(Encoding.ASCII.GetBytes("not a PDF"));
@@ -185,6 +192,9 @@ public sealed class ComplianceEvidenceApiIntegrationTests : IClassFixture<WebApp
             new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(token));
         return client;
     }
+
+    private sealed record BranchListResponse(List<BranchItem> Items);
+    private sealed record BranchItem(Guid Id, string Name, string Code);
 
     private static Employee NewActiveEmployee(Guid tenantId, Guid branchId, string suffix)
     {
