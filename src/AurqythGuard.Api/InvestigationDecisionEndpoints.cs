@@ -2,6 +2,7 @@ using AurqythGuard.Api.Api;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Support;
 using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.Api;
