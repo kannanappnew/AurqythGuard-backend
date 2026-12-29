@@ -213,7 +213,7 @@ public static class TenantOnboardingEndpoints
             "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage",
             "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read",
             "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read",
-            "support.read", "support.manage", "support.investigate", "notifications.read",
+            "support.read", "support.manage", "support.investigate", "investigation.decisions.review", "notifications.read",
             "notifications.manage", "reports.read", "reports.export"
         };
         var known = await db.Permissions.Where(x => permissionCodes.Contains(x.Code)).ToListAsync(ct);

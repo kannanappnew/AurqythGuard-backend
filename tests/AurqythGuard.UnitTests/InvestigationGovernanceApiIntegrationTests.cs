@@ -58,6 +58,7 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
         var investigation = new SupportInvestigation(tenant.Id, branch.Id, ticket.Id, investigator.Id,
             "Attendance investigation", "Review the supporting evidence and record an employee-linked finding.");
         Guid evidenceEntryId = Guid.Empty;
+        Guid hrReviewEvidenceId = Guid.Empty;
         string? evidenceStorageKey = null;
 
         var setupOptions = new DbContextOptionsBuilder<AppDbContext>()
@@ -86,9 +87,9 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
             }
 
             using var investigatorClient = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
-                "support.investigate", "hr.manage", "branch.access.all");
+                "support.investigate", "branch.access.all");
             using var hrClient = CreateClientFor(hrReviewer, tenant.Id, hrEmployee.Id,
-                "hr.manage", "branch.access.all");
+                "investigation.decisions.review", "branch.access.all");
 
             var pdf = Encoding.ASCII.GetBytes("%PDF-1.7\nAurqythGuard investigation evidence\n%%EOF");
             using (var form = new MultipartFormDataContent())
@@ -150,6 +151,37 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("IntegrityMismatch", await custodyAfterTamper.Content.ReadAsStringAsync());
             }
 
+            await using (var immutableEvidenceCheck = new AppDbContext(setupOptions))
+            {
+                var evidence = await immutableEvidenceCheck.InvestigationEvidenceRecords.IgnoreQueryFilters()
+                    .SingleAsync(x => x.EntryId == evidenceEntryId && x.InvestigationId == investigation.Id);
+                Assert.Equal("Verified", evidence.IntegrityStatus);
+                Assert.True(await immutableEvidenceCheck.InvestigationEvidenceCustody.IgnoreQueryFilters()
+                    .AnyAsync(x => x.EntryId == evidenceEntryId && x.EventType == "IntegrityMismatch"));
+            }
+
+            using (var detailAfterTamper = await investigatorClient.GetAsync(
+                $"/api/v1/support/investigations/{investigation.Id}"))
+            {
+                Assert.Equal(HttpStatusCode.OK, detailAfterTamper.StatusCode);
+                Assert.Contains("IntegrityMismatch", await detailAfterTamper.Content.ReadAsStringAsync());
+            }
+
+            using (var cleanEvidenceForm = new MultipartFormDataContent())
+            {
+                var cleanFile = new ByteArrayContent(pdf);
+                cleanFile.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+                cleanEvidenceForm.Add(cleanFile, "file", "hr-review-evidence.pdf");
+                cleanEvidenceForm.Add(new StringContent("Separate verified evidence for the independent HR review."), "description");
+                using var cleanUpload = await investigatorClient.PostAsync(
+                    $"/api/v1/support/investigations/{investigation.Id}/evidence", cleanEvidenceForm);
+                var cleanUploadBody = await cleanUpload.Content.ReadAsStringAsync();
+                Assert.True(cleanUpload.StatusCode == HttpStatusCode.Created,
+                    $"Verified HR-review evidence upload returned {(int)cleanUpload.StatusCode}: {cleanUploadBody}");
+                using var cleanUploadJson = System.Text.Json.JsonDocument.Parse(cleanUploadBody);
+                hrReviewEvidenceId = cleanUploadJson.RootElement.GetProperty("id").GetGuid();
+            }
+
             using var findingResponse = await investigatorClient.PostAsJsonAsync(
                 $"/api/v1/support/investigations/{investigation.Id}/entries",
                 new { entryType = "Finding", body = "The recorded attendance entry conflicts with the approved shift record.", subjectEmployeeId = subject.Id });
@@ -174,7 +206,10 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
             using var decisionJson = System.Text.Json.JsonDocument.Parse(decisionBody);
             var decisionId = decisionJson.RootElement.GetProperty("id").GetGuid();
 
-            using (var selfReview = await investigatorClient.PostAsJsonAsync(
+            using var decisionAuthorWithReviewPermission = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
+                "support.investigate", "investigation.decisions.review", "branch.access.all");
+
+            using (var selfReview = await decisionAuthorWithReviewPermission.PostAsJsonAsync(
                 $"/api/v1/support/investigation-decisions/{decisionId}/review",
                 new { decision = "Accepted", note = "Attempted self-review." }))
             {
@@ -182,7 +217,55 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("independent_review_required", await selfReview.Content.ReadAsStringAsync());
             }
 
-            // The HR reviewer intentionally has hr.manage but no support.investigate claim.
+            // HR-only users can discover pending work without receiving investigation read permission.
+            using (var pendingQueue = await hrClient.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            {
+                var queueBody = await pendingQueue.Content.ReadAsStringAsync();
+                Assert.True(pendingQueue.StatusCode == HttpStatusCode.OK,
+                    $"HR pending-review queue returned {(int)pendingQueue.StatusCode}: {queueBody}");
+                Assert.Contains(decisionId.ToString(), queueBody);
+                Assert.Contains("Attendance investigation", queueBody);
+                Assert.Contains("The recorded attendance entry conflicts", queueBody);
+                Assert.Contains(hrReviewEvidenceId.ToString(), queueBody);
+                Assert.Contains("IntegrityMismatch", queueBody);
+            }
+
+            // The person who made the recommendation never sees it in their own HR review queue.
+            using (var selfQueue = await decisionAuthorWithReviewPermission.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            {
+                Assert.Equal(HttpStatusCode.OK, selfQueue.StatusCode);
+                Assert.Contains("\"total\":0", await selfQueue.Content.ReadAsStringAsync());
+            }
+
+            using (var hrEvidence = await hrClient.GetAsync(
+                $"/api/v1/support/investigation-decisions/{decisionId}/evidence/{hrReviewEvidenceId}"))
+            {
+                Assert.Equal(HttpStatusCode.OK, hrEvidence.StatusCode);
+                Assert.True(hrEvidence.Headers.CacheControl?.Private == true);
+                Assert.True(hrEvidence.Headers.CacheControl?.NoStore == true);
+                Assert.Equal(pdf, await hrEvidence.Content.ReadAsByteArrayAsync());
+            }
+
+            using (var tamperedHrEvidence = await hrClient.GetAsync(
+                $"/api/v1/support/investigation-decisions/{decisionId}/evidence/{evidenceEntryId}"))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, tamperedHrEvidence.StatusCode);
+                Assert.Contains("evidence_integrity_mismatch", await tamperedHrEvidence.Content.ReadAsStringAsync());
+            }
+
+            using (var hrCustody = await investigatorClient.GetAsync(
+                $"/api/v1/support/investigations/{investigation.Id}/evidence/{hrReviewEvidenceId}/custody"))
+            {
+                Assert.Equal(HttpStatusCode.OK, hrCustody.StatusCode);
+                Assert.Contains("Downloaded", await hrCustody.Content.ReadAsStringAsync());
+            }
+
+            using var investigatorWithoutReviewPermission = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
+                "support.investigate", "branch.access.all");
+            using (var forbiddenQueue = await investigatorWithoutReviewPermission.GetAsync("/api/v1/support/investigation-decisions/pending"))
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenQueue.StatusCode);
+
+            // The HR reviewer intentionally has only the dedicated investigation decision review permission, not support.investigate or hr.manage.
             using (var hrReview = await hrClient.PostAsJsonAsync(
                 $"/api/v1/support/investigation-decisions/{decisionId}/review",
                 new { decision = "Accepted", note = "Independent HR reviewer validated the evidence and proportional next step." }))
@@ -191,6 +274,19 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.True(hrReview.StatusCode == HttpStatusCode.OK,
                     $"HR-only review returned {(int)hrReview.StatusCode}: {reviewBody}");
                 Assert.Contains("Accepted", reviewBody);
+            }
+
+            using (var repeatReview = await hrClient.PostAsJsonAsync(
+                $"/api/v1/support/investigation-decisions/{decisionId}/review",
+                new { decision = "Rejected", note = "A second review is not allowed." }))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, repeatReview.StatusCode);
+            }
+
+            using (var noLongerPending = await hrClient.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            {
+                Assert.Equal(HttpStatusCode.OK, noLongerPending.StatusCode);
+                Assert.Contains("\"total\":0", await noLongerPending.Content.ReadAsStringAsync());
             }
 
             using (var detail = await investigatorClient.GetAsync($"/api/v1/support/investigations/{investigation.Id}"))

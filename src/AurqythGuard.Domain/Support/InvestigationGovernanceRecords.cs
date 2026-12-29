@@ -47,6 +47,7 @@ public sealed class InvestigationEvidenceRecord : Entity
     public long SizeBytes { get; private set; }
     public string? Sha256 { get; private set; }
     public string IntegrityStatus { get; private set; } = "Verified";
+
 }
 
 public sealed class InvestigationEvidenceCustody : Entity

@@ -308,7 +308,7 @@ Document template governance: versions are immutable and sequential per tenant/c
 | Platform compliance evidence | GET | /platform/compliance/evidence/{evidenceId}/download | platform-admin; SHA-256 verification before download |
 | Investigation evidence custody | GET | /support/investigations/{investigationId}/evidence/{entryId}/custody | support.investigate; append-only custody history |
 | Investigation decisions | GET/POST | /support/investigations/{investigationId}/decisions | support.investigate; list or recommend a decision linked to a finding and subject employee |
-| Investigation decision review | POST | /support/investigation-decisions/{decisionId}/review | support.investigate AND hr.manage; independent HR reviewer must differ from recommender |
+| Investigation decision review | POST | /support/investigation-decisions/{decisionId}/review | investigation.decisions.review; independent reviewer must differ from recommender |
 
 ### Evidence and decision semantics
 
@@ -322,3 +322,10 @@ Document template governance: versions are immutable and sequential per tenant/c
 ### Security event coverage
 
 The platform security event feed receives the instrumented password/Entra login, MFA enrollment/enablement/disablement/recovery-code lifecycle, password-reset completion/denial, customer and employee refresh-token rotation or reuse, logout and explicit session-revocation events. Each record is privacy-minimised and correlated to the request; no secrets, codes, email addresses, reset tokens or raw IPs are exposed.
+
+
+### HR-only pending investigation decision review
+
+- `GET /api/v1/support/investigation-decisions/pending` — requires `investigation.decisions.review`; returns only outstanding recommendations from branches within the reviewer's authorized scope and excludes the current reviewer's own recommendations. Results include investigation title, subject employee, finding, proposed recommendation, rationale, recommender identifier and evidence metadata. It does not grant the full investigation workspace.
+- `GET /api/v1/support/investigation-decisions/{decisionId}/evidence/{entryId}` — requires `investigation.decisions.review`; downloads evidence only for an outstanding recommendation, using branch scope, SHA-256 verification, private no-store headers and an append-only custody event. Evidence downloads are blocked after the recommendation has been reviewed.
+- `POST /api/v1/support/investigation-decisions/{decisionId}/review` — requires `investigation.decisions.review`; validates the same tenant and branch scope, prevents self-review and stores one immutable accept/reject review with a mandatory rationale.

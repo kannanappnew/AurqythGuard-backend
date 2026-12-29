@@ -586,7 +586,7 @@ public static class Endpoints
         {
             "tenant.manage", "branch.manage", "branch.access.manage", "branch.access.all", "employee.manage", "employee.read",
             "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review",
-            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export"
+            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "investigation.decisions.review", "notifications.read", "notifications.manage", "reports.read", "reports.export"
         };
         var permissions = permissionCodes.Select(code => new Permission(code, $"Permission: {code}")).ToList();
         db.Permissions.AddRange(permissions);

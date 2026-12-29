@@ -356,6 +356,23 @@ jobs:
           security_platform_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_security_events' AND policyname='platform_security_events_platform_all' AND roles::text LIKE '%aurqythguard_platform%'")
           test "$security_platform_policy" = "1"
 
+      - name: Apply dedicated investigation decision review permission migration 041
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/041_investigation_decision_review_permission.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+
+          tenant_count=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM tenants")
+          if [[ "$tenant_count" -gt 0 ]]; then
+            permission_exists=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM permissions WHERE code='investigation.decisions.review'")
+            test "$permission_exists" = "1"
+            reviewer_roles=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM roles WHERE normalized_name IN ('OWNER','COMPANY ADMIN','HR ADMIN')")
+            reviewer_grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.code='investigation.decisions.review' AND r.normalized_name IN ('OWNER','COMPANY ADMIN','HR ADMIN')")
+            test "$reviewer_roles" = "$reviewer_grants"
+          fi
+
       - name: Verify notification worker preference isolation
         shell: bash
         run: |

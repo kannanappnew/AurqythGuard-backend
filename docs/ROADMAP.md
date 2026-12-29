@@ -12,7 +12,7 @@
 - Platform subscription lifecycle, invoice ledger and Razorpay order creation, server-side checkout verification, signed webhook reconciliation and payment history.
 - Employee mobile self-service APIs and protected push-token registration. The separate Flutter client still needs paired integration validation.
 - Notification inbox, unread/read/archive/acknowledgement, user channel/category preferences, preference-aware dispatch suppression and delivery receipt handling. Real provider adapters and credentials remain operator configuration.
-- PostgreSQL RLS and least-privilege runtime roles through ordered migrations 019–040, including platform security telemetry, compliance evidence and investigation custody/decision records. CI applies the complete migration chain, checks tenant RLS/runtime grants and notification-worker column-level access, runs tenant-isolation and selected concurrency tests, builds Release, runs the complete test suite, builds the production container and validates Compose.
+- PostgreSQL RLS and least-privilege runtime roles through ordered migrations 019–041, including platform security telemetry, compliance evidence and investigation custody/decision records. CI applies the complete migration chain, checks tenant RLS/runtime grants and notification-worker column-level access, runs tenant-isolation and selected concurrency tests, builds Release, runs the complete test suite, builds the production container and validates Compose.
 - Platform security-event feed for password/Entra login outcomes, MFA denial, logout and session revocation; platform-admin-only query and summary.
 - Internal compliance control register and tenant-scoped scanned evidence submission, SHA-256 verification and platform-admin one-time review.
 - Investigation evidence digest verification and append-only custody history, subject-linked findings, independent HR decision review and close-out gates.
@@ -20,7 +20,7 @@
 
 ## Remaining before production release
 
-1. Apply migrations 019–040 to each operator-managed database as the schema owner; verify migration state, grants, RLS policies, backup and restore before enabling the API. Existing database upgrades remain a controlled manual operation; a migration ledger/automated upgrade and rollback workflow is not yet provided.
+1. Apply migrations 019–041 to each operator-managed database as the schema owner; verify migration state, grants, RLS policies, backup and restore before enabling the API. Existing database upgrades remain a controlled manual operation; a migration ledger/automated upgrade and rollback workflow is not yet provided.
 2. Complete the PostgreSQL concurrency/race-test matrix for MFA recovery consumption, invitation acceptance, QR single-use redemption, attendance sync, session revocation, geofence alert deduplication and payroll/expense transitions. Existing tests cover selected concurrency and tenant-isolation cases, not every workflow.
 3. Configure Razorpay Test Mode credentials and webhook secret in a secure environment; execute and record successful, failed, duplicate-webhook and reconciliation-conflict test transactions before considering Live Mode.
 4. Configure a trusted notification receiver and real FCM/APNs/email/SMS providers, credentials, delivery receipts and privacy-safe payload rendering.

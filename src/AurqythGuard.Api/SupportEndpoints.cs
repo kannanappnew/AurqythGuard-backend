@@ -221,7 +221,14 @@ public static class SupportEndpoints
         var evidenceRecords = await db.InvestigationEvidenceRecords.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.EntryId, x.FileName, x.ContentType, x.SizeBytes, x.Sha256, x.IntegrityStatus, x.UploadedByUserId, x.CreatedAt })
+            .Select(x => new
+            {
+                x.EntryId, x.FileName, x.ContentType, x.SizeBytes, x.Sha256,
+                IntegrityStatus = db.InvestigationEvidenceCustody.Any(custody =>
+                    custody.TenantId == actor.TenantId && custody.EntryId == x.EntryId && custody.EventType == "IntegrityMismatch")
+                    ? "IntegrityMismatch" : x.IntegrityStatus,
+                x.UploadedByUserId, x.CreatedAt
+            })
             .ToListAsync(ct);
         var evidenceCustody = await db.InvestigationEvidenceCustody.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
@@ -377,7 +384,7 @@ public static class SupportEndpoints
             .FirstOrDefaultAsync(x => x.Id == entryId && x.TenantId == actor.TenantId &&
                 x.InvestigationId == investigationId && x.EntryType == "Evidence", ct);
         if (entry is null || string.IsNullOrWhiteSpace(entry.EvidenceReference)) return Results.NotFound();
-        var record = await db.InvestigationEvidenceRecords.AsNoTracking()
+        var record = await db.InvestigationEvidenceRecords
             .FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId && x.EntryId == entryId, ct);
         if (record is null) return Results.NotFound();
         await using var stream = await storage.OpenReadAsync(record.StorageKey, ct);

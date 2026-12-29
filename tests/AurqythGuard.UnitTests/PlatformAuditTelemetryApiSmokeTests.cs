@@ -30,6 +30,8 @@ public sealed class ComplianceAndInvestigationApiSmokeTests : IClassFixture<WebA
     [Theory]
     [InlineData("/api/v1/compliance/controls")]
     [InlineData("/api/v1/compliance/evidence")]
+    [InlineData("/api/v1/support/investigation-decisions/pending")]
+    [InlineData("/api/v1/support/investigation-decisions/00000000-0000-4000-8000-000000000001/evidence/00000000-0000-4000-8000-000000000002")]
     [InlineData("/api/v1/support/investigations/00000000-0000-4000-8000-000000000001/decisions")]
     [InlineData("/api/v1/support/investigations/00000000-0000-4000-8000-000000000001/evidence/00000000-0000-4000-8000-000000000002/custody")]
     public async Task TenantComplianceAndInvestigationRoutes_RequireAuthentication(string path)
