@@ -308,7 +308,7 @@ Document template governance: versions are immutable and sequential per tenant/c
 | Platform compliance evidence | GET | /platform/compliance/evidence/{evidenceId}/download | platform-admin; SHA-256 verification before download |
 | Investigation evidence custody | GET | /support/investigations/{investigationId}/evidence/{entryId}/custody | support.investigate; append-only custody history |
 | Investigation decisions | GET/POST | /support/investigations/{investigationId}/decisions | support.investigate; list or recommend a decision linked to a finding and subject employee |
-| Investigation decision review | POST | /support/investigation-decisions/{decisionId}/review | support.investigate AND hr.manage; independent HR reviewer must differ from recommender |
+| Investigation decision review | POST | /support/investigation-decisions/{decisionId}/review | investigation.decisions.review; independent reviewer must differ from recommender |
 
 ### Evidence and decision semantics
 
