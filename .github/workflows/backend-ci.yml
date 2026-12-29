@@ -316,6 +316,34 @@ jobs:
           app_write=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.platform_announcements','INSERT,UPDATE,DELETE')")
           test "$app_write" = "f"
 
+      - name: Apply security, compliance and investigation governance migration 040
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/040_security_compliance_investigation_governance.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+
+          for table in platform_security_events compliance_controls compliance_evidence investigation_evidence_records investigation_evidence_custody investigation_decisions investigation_decision_reviews; do
+            rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='$table'")
+            test "$rls" = "t"
+          done
+
+          platform_security=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_platform','public.platform_security_events','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.platform_security_events','SELECT')")
+          test "$platform_security" = "t"
+
+          control_grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.compliance_controls','SELECT') AND NOT has_table_privilege('aurqythguard_app','public.compliance_controls','INSERT,UPDATE,DELETE') AND has_table_privilege('aurqythguard_platform','public.compliance_controls','SELECT,INSERT,UPDATE')")
+          test "$control_grants" = "t"
+
+          evidence_grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.compliance_evidence','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.compliance_evidence','UPDATE,DELETE') AND has_table_privilege('aurqythguard_platform','public.compliance_evidence','SELECT,UPDATE')")
+          test "$evidence_grants" = "t"
+
+          custody_grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.investigation_evidence_records','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.investigation_evidence_records','UPDATE,DELETE') AND has_table_privilege('aurqythguard_app','public.investigation_evidence_custody','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.investigation_evidence_custody','UPDATE,DELETE')")
+          test "$custody_grants" = "t"
+
+          decisions_grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.investigation_decisions','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.investigation_decisions','UPDATE,DELETE') AND has_table_privilege('aurqythguard_app','public.investigation_decision_reviews','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_app','public.investigation_decision_reviews','UPDATE,DELETE')")
+          test "$decisions_grants" = "t"
+
       - name: Verify notification worker preference isolation
         shell: bash
         run: |
