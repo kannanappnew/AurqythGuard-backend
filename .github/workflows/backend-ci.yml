@@ -336,6 +336,26 @@ jobs:
           test "$app_access" = "f"
           test "$worker_access" = "f"
 
+      - name: Apply platform security events migration 040
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/040_platform_security_events.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='platform_security_events'")
+          test "$rls" = "t"
+          read_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_security_events' AND policyname='platform_security_events_read' AND roles::text LIKE '%aurqythguard_platform%'")
+          insert_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_security_events' AND policyname='platform_security_events_insert' AND roles::text LIKE '%aurqythguard_platform%'")
+          test "$read_policy" = "1"
+          test "$insert_policy" = "1"
+          platform_access=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_platform','public.platform_security_events','SELECT,INSERT') AND NOT has_table_privilege('aurqythguard_platform','public.platform_security_events','UPDATE,DELETE')")
+          test "$platform_access" = "t"
+          app_access=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.platform_security_events','SELECT,INSERT,UPDATE,DELETE')")
+          worker_access=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_worker','public.platform_security_events','SELECT,INSERT,UPDATE,DELETE')")
+          test "$app_access" = "f"
+          test "$worker_access" = "f"
+
       - name: Verify notification worker preference isolation
         shell: bash
         run: |
