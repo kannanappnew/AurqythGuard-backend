@@ -85,8 +85,14 @@ public static class InvestigationDecisionEndpoints
         var evidence = await db.InvestigationEvidenceRecords.AsNoTracking()
             .Where(x => x.TenantId == tenantId && investigationIds.Contains(x.InvestigationId))
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.InvestigationId, x.EntryId, x.FileName, x.ContentType, x.SizeBytes,
-                x.Sha256, x.IntegrityStatus, x.CreatedAt })
+            .Select(x => new
+            {
+                x.InvestigationId, x.EntryId, x.FileName, x.ContentType, x.SizeBytes, x.Sha256,
+                IntegrityStatus = db.InvestigationEvidenceCustody.Any(custody =>
+                    custody.TenantId == tenantId && custody.EntryId == x.EntryId && custody.EventType == "IntegrityMismatch")
+                    ? "IntegrityMismatch" : x.IntegrityStatus,
+                x.CreatedAt
+            })
             .ToListAsync(ct);
         var enriched = items.Select(item => new
         {
@@ -132,7 +138,6 @@ public static class InvestigationDecisionEndpoints
             if (record.SizeBytes != bytes.LongLength ||
                 !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(actual, expected))
             {
-                record.MarkIntegrityMismatch();
                 db.InvestigationEvidenceCustody.Add(new InvestigationEvidenceCustody(
                     tenantId, decision.InvestigationId, entryId, reviewerUserId, "IntegrityMismatch", http.TraceIdentifier));
                 await db.SaveChangesAsync(ct);
