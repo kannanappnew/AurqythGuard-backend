@@ -67,6 +67,13 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
                     "The customer account is inactive or no longer available.");
                 return;
             }
+
+            if (!IsCustomerPortalRequestAllowed(context))
+            {
+                await Reject(context, StatusCodes.Status403Forbidden, "customer_scope_forbidden",
+                    "This customer session is not allowed to access the requested resource.");
+                return;
+            }
         }
         else
         {
@@ -142,6 +149,44 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
         }
 
         await next(context);
+    }
+
+    private static bool IsCustomerPortalRequestAllowed(HttpContext context)
+    {
+        var method = context.Request.Method;
+        var path = context.Request.Path;
+
+        if (HttpMethods.IsGet(method) && path == "/api/v1/identity/me")
+            return true;
+
+        // Customer portal pages (profile, visits, locations, summary and visit
+        // confirmations) are registered below the customer route group.
+        if (path.StartsWithSegments("/api/v1/customer"))
+            return true;
+
+        if (HttpMethods.IsPost(method) && path == "/api/v1/support/tickets")
+            return true;
+
+        if (HttpMethods.IsGet(method) && path == "/api/v1/support/tickets/me")
+            return true;
+
+        var segments = path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        if (segments.Length == 5 &&
+            segments[0] == "api" && segments[1] == "v1" &&
+            segments[2] == "support" && segments[3] == "tickets" &&
+            Guid.TryParse(segments[4], out _) &&
+            HttpMethods.IsGet(method))
+            return true;
+
+        if (segments.Length == 6 &&
+            segments[0] == "api" && segments[1] == "v1" &&
+            segments[2] == "support" && segments[3] == "tickets" &&
+            Guid.TryParse(segments[4], out _) &&
+            segments[5] == "messages" &&
+            HttpMethods.IsPost(method))
+            return true;
+
+        return false;
     }
 
     private static async Task Reject(HttpContext context, int statusCode, string code, string title)
