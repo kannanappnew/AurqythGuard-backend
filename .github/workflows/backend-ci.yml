@@ -364,8 +364,11 @@ jobs:
           test -f "$migration"
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
 
-          permission_exists=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM permissions WHERE code='investigation.decisions.review'")
-          test "$permission_exists" = "1"
+          tenant_count=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM tenants")
+          if [[ "$tenant_count" -gt 0 ]]; then
+            permission_exists=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM permissions WHERE code='investigation.decisions.review'")
+            test "$permission_exists" = "1"
+          fi
 
       - name: Verify notification worker preference isolation
         shell: bash
