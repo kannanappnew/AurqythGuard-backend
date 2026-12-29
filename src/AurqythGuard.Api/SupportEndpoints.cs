@@ -377,7 +377,7 @@ public static class SupportEndpoints
             .FirstOrDefaultAsync(x => x.Id == entryId && x.TenantId == actor.TenantId &&
                 x.InvestigationId == investigationId && x.EntryType == "Evidence", ct);
         if (entry is null || string.IsNullOrWhiteSpace(entry.EvidenceReference)) return Results.NotFound();
-        var record = await db.InvestigationEvidenceRecords.AsNoTracking()
+        var record = await db.InvestigationEvidenceRecords
             .FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId && x.EntryId == entryId, ct);
         if (record is null) return Results.NotFound();
         await using var stream = await storage.OpenReadAsync(record.StorageKey, ct);
@@ -392,6 +392,7 @@ public static class SupportEndpoints
             var expected = Convert.FromHexString(record.Sha256);
             if (record.SizeBytes != bytes.LongLength || !CryptographicOperations.FixedTimeEquals(actual, expected))
             {
+                record.MarkIntegrityMismatch();
                 db.InvestigationEvidenceCustody.Add(new AurqythGuard.Domain.Support.InvestigationEvidenceCustody(
                     investigation.TenantId, investigation.Id, entry.Id, actorUserId, "IntegrityMismatch", http.TraceIdentifier));
                 await db.SaveChangesAsync(ct);
