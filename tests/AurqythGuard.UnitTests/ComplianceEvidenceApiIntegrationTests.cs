@@ -131,8 +131,8 @@ public sealed class ComplianceEvidenceApiIntegrationTests : IClassFixture<WebApp
 
             using var download = await adminA.GetAsync($"/api/v1/compliance/evidence/{evidenceId}/download");
             Assert.Equal(HttpStatusCode.OK, download.StatusCode);
-            Assert.Equal(new[] { "private", "no-store" },
-                download.Headers.CacheControl?.ToString()?.Split(", ", StringSplitOptions.RemoveEmptyEntries));
+            Assert.True(download.Headers.CacheControl?.Private == true);
+            Assert.True(download.Headers.CacheControl?.NoStore == true);
             Assert.Equal("nosniff", download.Headers.GetValues("X-Content-Type-Options").Single());
             Assert.Equal(pdf, await download.Content.ReadAsByteArrayAsync());
 
