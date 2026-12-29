@@ -73,6 +73,9 @@ public sealed class CustomerSupportApiIntegrationTests : IClassFixture<WebApplic
             using var customerClient = CreateCustomerClient(customer.Id, tenant.Id);
             using var otherCustomerClient = CreateCustomerClient(otherCustomer.Id, tenant.Id);
 
+            using var profile = await customerClient.GetAsync("/api/v1/customer/profile");
+            Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+
             using var spoofedBranch = await customerClient.PostAsJsonAsync("/api/v1/support/tickets", new
             {
                 branchId = otherBranch.Id,
@@ -124,6 +127,17 @@ public sealed class CustomerSupportApiIntegrationTests : IClassFixture<WebApplic
 
             using var queue = await customerClient.GetAsync("/api/v1/support/tickets");
             Assert.Equal(HttpStatusCode.Forbidden, queue.StatusCode);
+
+            await using (var deactivate = new AppDbContext(setupOptions))
+            {
+                var activeCustomer = await deactivate.Customers.IgnoreQueryFilters()
+                    .SingleAsync(x => x.Id == customer.Id && x.TenantId == tenant.Id);
+                activeCustomer.Deactivate();
+                await deactivate.SaveChangesAsync();
+            }
+
+            using var inactiveProfile = await customerClient.GetAsync("/api/v1/customer/profile");
+            Assert.Equal(HttpStatusCode.Unauthorized, inactiveProfile.StatusCode);
         }
         finally
         {
