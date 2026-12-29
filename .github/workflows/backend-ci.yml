@@ -296,6 +296,24 @@ jobs:
           grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_worker','public.employee_documents','SELECT,DELETE')")
           test "$grants" = "t"
 
+      - name: Apply platform announcements migration 039
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/039_platform_announcements.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          for table in platform_announcements platform_announcement_acknowledgements; do
+            rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='$table'")
+            test "$rls" = "t"
+          done
+          app_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_announcements' AND policyname='platform_announcements_tenant_read' AND roles::text LIKE '%aurqythguard_app%'")
+          ack_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_announcement_acknowledgements' AND policyname='platform_announcement_ack_tenant_insert' AND roles::text LIKE '%aurqythguard_app%'")
+          test "$app_policy" = "1"
+          test "$ack_policy" = "1"
+          app_write=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.platform_announcements','INSERT,UPDATE,DELETE')")
+          test "$app_write" = "f"
+
       - name: Verify notification worker preference isolation
         shell: bash
         run: |
