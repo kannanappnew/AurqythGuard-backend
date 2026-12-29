@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using AurqythGuard.Domain.Employees;
+using AurqythGuard.Domain.Customers;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -33,38 +34,75 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
             return;
         }
 
-        // Resolve authenticated ownership before opening the tenant database connection.
-        // The connection interceptor reapplies both values on every connection open,
-        // allowing row-level policies to scope acknowledgement state to this user.
-        var userIdClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? context.User.FindFirstValue("sub");
-        var suppliedStamp = context.User.FindFirstValue("security_stamp");
-        if (!Guid.TryParse(userIdClaim, out var userId) || string.IsNullOrWhiteSpace(suppliedStamp))
+        // Employee/staff sessions are bound to a user security stamp. Customer
+        // portal sessions are a separate principal type and must be checked against
+        // the active customer record instead of being forced through the employee
+        // user + security-stamp lookup.
+        var isCustomerPortal = string.Equals(
+            context.User.FindFirstValue("customer_portal"), "true", StringComparison.Ordinal);
+        if (isCustomerPortal)
         {
-            await Reject(context, StatusCodes.Status401Unauthorized, "invalid_session",
-                "The access token is no longer valid. Sign in again.");
-            return;
+            var customerIdClaim = context.User.FindFirstValue("customer_id");
+            var subjectClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? context.User.FindFirstValue("sub");
+            if (!Guid.TryParse(customerIdClaim, out var customerId) || customerId == Guid.Empty ||
+                !Guid.TryParse(subjectClaim, out var subjectId) || subjectId != customerId)
+            {
+                await Reject(context, StatusCodes.Status401Unauthorized, "invalid_customer_session",
+                    "The customer session is invalid. Sign in again.");
+                return;
+            }
+
+            // Do not set app.user_id for a customer principal. User-scoped RLS and
+            // notification ownership must remain distinct from customer identity.
+            await tenantContext.ApplyAsync(db, tenantId, context.RequestAborted);
+            var activeCustomer = await db.Customers.AsNoTracking().AnyAsync(
+                customer => customer.Id == customerId &&
+                            customer.TenantId == tenantId &&
+                            customer.Status == CustomerStatus.Active,
+                context.RequestAborted);
+            if (!activeCustomer)
+            {
+                await Reject(context, StatusCodes.Status401Unauthorized, "customer_session_revoked",
+                    "The customer account is inactive or no longer available.");
+                return;
+            }
         }
-        tenantContext.SetUser(userId);
-        await tenantContext.ApplyAsync(db, tenantId, context.RequestAborted);
-
-        var currentStamp = await (
-            from user in db.Users.AsNoTracking()
-            join employee in db.Employees.AsNoTracking()
-                on new { user.TenantId, user.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-            where user.Id == userId && user.TenantId == tenantId &&
-                  user.IsActive && employee.Status == EmploymentStatus.Active
-            select user.SecurityStamp)
-            .FirstOrDefaultAsync(context.RequestAborted);
-
-        var suppliedBytes = Encoding.UTF8.GetBytes(suppliedStamp);
-        var currentBytes = currentStamp is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(currentStamp);
-        if (currentStamp is null || suppliedBytes.Length != currentBytes.Length ||
-            !CryptographicOperations.FixedTimeEquals(suppliedBytes, currentBytes))
+        else
         {
-            await Reject(context, StatusCodes.Status401Unauthorized, "session_revoked",
-                "The account or session has changed. Sign in again.");
-            return;
+            // The connection interceptor reapplies tenant and user context on every
+            // connection open, allowing user-scoped RLS to constrain the data.
+            var userIdClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? context.User.FindFirstValue("sub");
+            var suppliedStamp = context.User.FindFirstValue("security_stamp");
+            if (!Guid.TryParse(userIdClaim, out var userId) || string.IsNullOrWhiteSpace(suppliedStamp))
+            {
+                await Reject(context, StatusCodes.Status401Unauthorized, "invalid_session",
+                    "The access token is no longer valid. Sign in again.");
+                return;
+            }
+
+            tenantContext.SetUser(userId);
+            await tenantContext.ApplyAsync(db, tenantId, context.RequestAborted);
+
+            var currentStamp = await (
+                from user in db.Users.AsNoTracking()
+                join employee in db.Employees.AsNoTracking()
+                    on new { user.TenantId, user.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                where user.Id == userId && user.TenantId == tenantId &&
+                      user.IsActive && employee.Status == EmploymentStatus.Active
+                select user.SecurityStamp)
+                .FirstOrDefaultAsync(context.RequestAborted);
+
+            var suppliedBytes = Encoding.UTF8.GetBytes(suppliedStamp);
+            var currentBytes = currentStamp is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(currentStamp);
+            if (currentStamp is null || suppliedBytes.Length != currentBytes.Length ||
+                !CryptographicOperations.FixedTimeEquals(suppliedBytes, currentBytes))
+            {
+                await Reject(context, StatusCodes.Status401Unauthorized, "session_revoked",
+                    "The account or session has changed. Sign in again.");
+                return;
+            }
         }
 
         if (context.Request.Path.StartsWithSegments("/api/v1/identity/logout") ||
