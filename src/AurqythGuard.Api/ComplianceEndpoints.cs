@@ -19,6 +19,7 @@ public static class ComplianceEndpoints
     {
         var api = app.MapGroup("/api/v1");
         api.MapGet("/compliance/controls", ListTenantControls).RequireAuthorization("permission:documents.read");
+        api.MapGet("/compliance/branches", ListTenantBranches).RequireAuthorization("permission:documents.read");
         api.MapGet("/compliance/evidence", ListTenantEvidence).RequireAuthorization("permission:documents.read");
         api.MapPost("/compliance/evidence", UploadEvidence)
             .RequireAuthorization("permission:documents.manage").DisableAntiforgery();
@@ -33,6 +34,23 @@ public static class ComplianceEndpoints
         platform.MapPost("/evidence/{evidenceId:guid}/review", ReviewEvidence);
         platform.MapGet("/evidence/{evidenceId:guid}/download", DownloadPlatformEvidence);
         return app;
+    }
+
+    private static async Task<IResult> ListTenantBranches(
+        AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!scope.Allowed) return Results.NotFound();
+
+        var query = db.Branches.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.IsActive);
+        if (scope.AllowedBranchIds is not null)
+            query = query.Where(x => scope.AllowedBranchIds.Contains(x.Id));
+        var items = await query.OrderBy(x => x.Name)
+            .Select(x => new { id = x.Id, name = x.Name, code = x.Code })
+            .ToListAsync(ct);
+        return Results.Ok(new { items });
     }
 
     private static async Task<IResult> ListTenantControls(AppDbContext db, CancellationToken ct)
