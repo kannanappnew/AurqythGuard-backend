@@ -103,5 +103,5 @@ The event payload is limited to stage labels, bounded counts and the correlation
 ## Independent investigation decision review permission
 
 - Independent recommendation review uses the dedicated `investigation.decisions.review` permission; it is separate from `hr.manage` and does not grant payroll, employee lifecycle or general investigation access.
-- Migration 041 grants the permission to existing tenant Owner, Company Admin and HR Admin roles. Fresh tenant bootstrap includes it on the Owner role; administrators should assign it to a designated reviewer role/user only where separation of duties is appropriate.
+- Migration 041 grants the permission to existing tenant Owner, Company Admin and HR Admin roles. Fresh tenant bootstrap and approved tenant onboarding both include it on the Owner role; administrators should assign it to a designated reviewer role/user only where separation of duties is appropriate.
 - The pending queue and HR evidence download are restricted to the user's tenant and authorized branches. The recommendation author is excluded. Evidence download remains SHA-256 verified and appends a custody event.
