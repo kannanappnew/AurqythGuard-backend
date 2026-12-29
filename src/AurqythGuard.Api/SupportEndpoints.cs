@@ -2,6 +2,7 @@ using AurqythGuard.Api.Api;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Support;
 using AurqythGuard.Domain.Notifications;
+using AurqythGuard.Domain.Customers;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Storage;
 using Microsoft.AspNetCore.Mvc;
@@ -38,6 +39,7 @@ public static class SupportEndpoints
     {
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         Guid? branchId = request.BranchId;
+        var customerRequester = false;
         if (actor.EmployeeId is Guid employeeId)
         {
             var employeeBranchId = await db.Employees.AsNoTracking()
@@ -47,12 +49,25 @@ public static class SupportEndpoints
             if (branchId is not null && branchId != employeeBranchId) return Results.Forbid();
             branchId = employeeBranchId;
         }
+        else if (actor.CustomerId is Guid customerId)
+        {
+            var customerBranchId = await db.Customers.AsNoTracking()
+                .Where(x => x.Id == customerId && x.TenantId == actor.TenantId && x.Status == CustomerStatus.Active)
+                .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+            if (customerBranchId is null) return Results.Forbid();
+            if (branchId is not null && branchId != customerBranchId) return Results.Forbid();
+            branchId = customerBranchId;
+            customerRequester = true;
+        }
         if (branchId is null || branchId == Guid.Empty)
             return Results.BadRequest(new ApiError("branch_required", "A valid branch is required to create a support ticket.", null));
         var branch = await db.Branches.AsNoTracking().AnyAsync(x => x.Id == branchId && x.TenantId == actor.TenantId && x.IsActive, ct);
         if (!branch) return Results.NotFound();
-        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
-        if (!branchScope.Allowed) return Results.NotFound();
+        if (!customerRequester)
+        {
+            var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
+            if (!branchScope.Allowed) return Results.NotFound();
+        }
         SupportTicket ticket;
         try { ticket = new SupportTicket(actor.TenantId.Value, branchId.Value, actor.UserId.Value, actor.EmployeeId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal"); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_ticket", ex.Message, null)); }
