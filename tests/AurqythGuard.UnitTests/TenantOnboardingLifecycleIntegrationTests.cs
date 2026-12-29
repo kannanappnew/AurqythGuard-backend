@@ -101,7 +101,8 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
             "(SELECT count(*) FROM public.branches WHERE id=@branch AND tenant_id=@tenant)," +
             "(SELECT count(*) FROM public.users WHERE id=@owner AND tenant_id=@tenant AND entra_tenant_id=@entra_tenant AND entra_object_id=@entra_object)," +
             "(SELECT count(*) FROM public.tenant_subscriptions WHERE tenant_id=@tenant)," +
-            "(SELECT count(*) FROM public.tenant_onboarding_applications WHERE id=@application AND status='Approved' AND provisioned_tenant_id=@tenant)", db);
+            "(SELECT count(*) FROM public.tenant_onboarding_applications WHERE id=@application AND status='Approved' AND provisioned_tenant_id=@tenant)," +
+            "(SELECT count(*) FROM public.user_roles ur JOIN public.roles r ON r.id=ur.role_id JOIN public.role_permissions rp ON rp.role_id=r.id JOIN public.permissions p ON p.id=rp.permission_id WHERE ur.tenant_id=@tenant AND ur.user_id=@owner AND r.normalized_name='OWNER' AND p.code='investigation.decisions.review')", db);
         verify.Parameters.AddWithValue("tenant", tenantId);
         verify.Parameters.AddWithValue("code", tenantCode);
         verify.Parameters.AddWithValue("branch", branchId);
@@ -111,7 +112,7 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
         verify.Parameters.AddWithValue("application", applicationId);
         await using var reader = await verify.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
-        for (var i = 0; i < 5; i++) Assert.Equal(1L, reader.GetInt64(i));
+        for (var i = 0; i < 6; i++) Assert.Equal(1L, reader.GetInt64(i));
 
         // Approval is intentionally non-replayable: retrying after a successful
         // transaction must not create another tenant or a second subscription.
