@@ -145,7 +145,7 @@ public sealed class PostgresTenantIsolationTests
 
 
     [Fact]
-    public async Task Tenant_session_does_not_leak_when_a_pooled_connection_is_reused_by_a_new_scope()
+    public async Task Tenant_and_user_session_contexts_do_not_leak_when_a_pooled_connection_is_reused()
     {
         var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -162,6 +162,9 @@ public sealed class PostgresTenantIsolationTests
         try
         {
             var firstTenant = new TenantContext();
+            var firstTenantId = Guid.NewGuid();
+            var firstUserId = Guid.NewGuid();
+            firstTenant.SetUser(firstUserId);
             var firstOptions = new DbContextOptionsBuilder<AppDbContext>()
                 .UseNpgsql(pooled)
                 .AddInterceptors(new TenantSessionInterceptor(firstTenant))
@@ -169,15 +172,19 @@ public sealed class PostgresTenantIsolationTests
 
             await using (var firstScope = new AppDbContext(firstOptions))
             {
-                await firstTenant.ApplyAsync(firstScope, Guid.NewGuid(), CancellationToken.None);
-                var installed = await firstScope.Database
+                await firstTenant.ApplyAsync(firstScope, firstTenantId, CancellationToken.None);
+                var installedTenant = await firstScope.Database
                     .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \"Value\"")
                     .SingleAsync();
-                Assert.Equal(firstTenant.TenantId!.Value.ToString("D"), installed);
+                var installedUser = await firstScope.Database
+                    .SqlQuery<string>($"SELECT current_setting('app.user_id', true) AS \"Value\"")
+                    .SingleAsync();
+                Assert.Equal(firstTenantId.ToString("D"), installedTenant);
+                Assert.Equal(firstUserId.ToString("D"), installedUser);
             }
 
-            // A fresh request scope has no tenant. On the next pool checkout the
-            // interceptor must overwrite any previous session value with empty.
+            // A fresh request scope has no tenant or user. On the next pool checkout,
+            // the interceptor must overwrite both values left by the previous scope.
             var secondTenant = new TenantContext();
             var secondOptions = new DbContextOptionsBuilder<AppDbContext>()
                 .UseNpgsql(pooled)
@@ -185,10 +192,14 @@ public sealed class PostgresTenantIsolationTests
                 .Options;
 
             await using var secondScope = new AppDbContext(secondOptions);
-            var cleared = await secondScope.Database
+            var clearedTenant = await secondScope.Database
                 .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \"Value\"")
                 .SingleAsync();
-            Assert.Equal(string.Empty, cleared);
+            var clearedUser = await secondScope.Database
+                .SqlQuery<string>($"SELECT current_setting('app.user_id', true) AS \"Value\"")
+                .SingleAsync();
+            Assert.Equal(string.Empty, clearedTenant);
+            Assert.Equal(string.Empty, clearedUser);
         }
         finally
         {
@@ -292,7 +303,8 @@ public sealed class PostgresTenantIsolationTests
             WHERE NOT (
                 (role_name = 'aurqythguard_app' AND
                     (is_tenant_table OR relation_name IN (
-                        'tenants', 'role_permissions', 'permissions', 'subscription_plans'
+                        'tenants', 'role_permissions', 'permissions', 'subscription_plans',
+                        'platform_announcements'
                     )))
                 OR
                 (role_name = 'aurqythguard_worker' AND
@@ -309,7 +321,8 @@ public sealed class PostgresTenantIsolationTests
                         'roles', 'employee_employment_events', 'user_roles',
                         'role_permissions', 'tenants', 'permissions',
                         'subscription_plans', 'platform_audit_entries', 'tenant_onboarding_applications',
-                        'support_tickets', 'support_ticket_messages', 'billing_invoices', 'billing_payments', 'razorpay_payment_orders', 'razorpay_webhook_events'
+                        'support_tickets', 'support_ticket_messages', 'billing_invoices', 'billing_payments', 'razorpay_payment_orders', 'razorpay_webhook_events',
+                        'platform_announcements', 'platform_announcement_acknowledgements'
                     ))
             )
             ORDER BY role_name, relation_name;
@@ -320,7 +333,8 @@ public sealed class PostgresTenantIsolationTests
             while (await reader.ReadAsync())
                 unexpected.Add($"{reader.GetString(0)}: public.{reader.GetString(1)}");
 
-            Assert.Empty(unexpected);
+            Assert.True(unexpected.Count == 0,
+                "Unexpected runtime-role table privileges: " + string.Join(", ", unexpected));
         }
 
         await using (var command = new NpgsqlCommand("""
