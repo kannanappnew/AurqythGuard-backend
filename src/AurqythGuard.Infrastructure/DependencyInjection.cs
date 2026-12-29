@@ -1,4 +1,5 @@
 using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Api;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Infrastructure.Notifications;
