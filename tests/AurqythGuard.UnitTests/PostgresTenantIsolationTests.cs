@@ -169,10 +169,10 @@ public sealed class PostgresTenantIsolationTests
 
                     INSERT INTO users
                       (id, created_at, updated_at, version, tenant_id, employee_id, email, normalized_email,
-                       password_hash, display_name, is_active, mfa_enabled)
+                       password_hash, display_name, is_active, mfa_enabled, security_stamp)
                     VALUES
-                      (@user_a, now(), now(), 1, @tenant_a, @employee_a, 'compliance-a@example.test', 'COMPLIANCE-A@EXAMPLE.TEST', 'test-hash', 'Compliance A', true, false),
-                      (@user_b, now(), now(), 1, @tenant_b, @employee_b, 'compliance-b@example.test', 'COMPLIANCE-B@EXAMPLE.TEST', 'test-hash', 'Compliance B', true, false);
+                      (@user_a, now(), now(), 1, @tenant_a, @employee_a, 'compliance-a@example.test', 'COMPLIANCE-A@EXAMPLE.TEST', 'test-hash', 'Compliance A', true, false, 'compliance-security-stamp-a'),
+                      (@user_b, now(), now(), 1, @tenant_b, @employee_b, 'compliance-b@example.test', 'COMPLIANCE-B@EXAMPLE.TEST', 'test-hash', 'Compliance B', true, false, 'compliance-security-stamp-b');
 
                     INSERT INTO compliance_evidence
                       (id, created_at, updated_at, version, tenant_id, control_id, branch_id, uploaded_by_user_id,
