@@ -73,8 +73,22 @@ public sealed class CustomerSupportApiIntegrationTests : IClassFixture<WebApplic
             using var customerClient = CreateCustomerClient(customer.Id, tenant.Id);
             using var otherCustomerClient = CreateCustomerClient(otherCustomer.Id, tenant.Id);
 
+            using var identity = await customerClient.GetAsync("/api/v1/identity/me");
+            Assert.Equal(HttpStatusCode.OK, identity.StatusCode);
+            using (var identityJson = System.Text.Json.JsonDocument.Parse(await identity.Content.ReadAsStringAsync()))
+            {
+                Assert.Equal("Customer", identityJson.RootElement.GetProperty("role").GetString());
+                Assert.True(identityJson.RootElement.GetProperty("userId").ValueKind == System.Text.Json.JsonValueKind.Null);
+                Assert.Equal(customer.Id, identityJson.RootElement.GetProperty("customerId").GetGuid());
+            }
+
             using var profile = await customerClient.GetAsync("/api/v1/customer/profile");
             Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+
+            using var workforceAttendance = await customerClient.GetAsync("/api/v1/attendance/me");
+            Assert.Equal(HttpStatusCode.Forbidden, workforceAttendance.StatusCode);
+            using var workforceSessions = await customerClient.GetAsync("/api/v1/identity/sessions");
+            Assert.Equal(HttpStatusCode.Forbidden, workforceSessions.StatusCode);
 
             using var spoofedBranch = await customerClient.PostAsJsonAsync("/api/v1/support/tickets", new
             {
