@@ -13,6 +13,8 @@ public static class InvestigationDecisionEndpoints
         var api = app.MapGroup("/api/v1");
         api.MapGet("/support/investigation-decisions/pending", ListPendingHrReviews)
             .RequireAuthorization("permission:hr.manage");
+        api.MapGet("/support/investigation-decisions/{decisionId:guid}/evidence/{entryId:guid}", DownloadPendingDecisionEvidence)
+            .RequireAuthorization("permission:hr.manage");
         api.MapGet("/support/investigations/{investigationId:guid}/decisions", ListDecisions)
             .RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigations/{investigationId:guid}/decisions", CreateDecision)
@@ -78,7 +80,75 @@ public static class InvestigationDecisionEndpoints
                 x.RecommendedByUserId, x.CreatedAt
             }).ToListAsync(ct);
 
-        return Results.Ok(new { page = number, pageSize = size, total, items });
+        var investigationIds = items.Select(x => x.InvestigationId).Distinct().ToArray();
+        var evidence = await db.InvestigationEvidenceRecords.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && investigationIds.Contains(x.InvestigationId))
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.InvestigationId, x.EntryId, x.FileName, x.ContentType, x.SizeBytes,
+                x.Sha256, x.IntegrityStatus, x.CreatedAt })
+            .ToListAsync(ct);
+        var enriched = items.Select(item => new
+        {
+            item.Id, item.InvestigationId, item.Title, item.BranchId, item.EmployeeId, item.EmployeeName,
+            item.FindingEntryId, item.FindingBody, item.Recommendation, item.Rationale,
+            item.RecommendedByUserId, item.CreatedAt,
+            evidence = evidence.Where(record => record.InvestigationId == item.InvestigationId).ToArray()
+        }).ToList();
+
+        return Results.Ok(new { page = number, pageSize = size, total, items = enriched });
+    }
+
+    private static async Task<IResult> DownloadPendingDecisionEvidence(
+        Guid decisionId, Guid entryId, AppDbContext db, ICurrentActor actor, HttpContext http,
+        IEmployeeDocumentStorage storage, AuditWriter audit, CancellationToken ct)
+    {
+        if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid reviewerUserId)
+            return Results.Forbid();
+
+        var decision = await db.InvestigationDecisions.AsNoTracking().FirstOrDefaultAsync(x =>
+            x.Id == decisionId && x.TenantId == tenantId && x.RecommendedByUserId != reviewerUserId &&
+            !db.InvestigationDecisionReviews.Any(review => review.TenantId == tenantId &&
+                review.InvestigationDecisionId == x.Id), ct);
+        if (decision is null) return Results.NotFound();
+
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, decision.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+
+        var record = await db.InvestigationEvidenceRecords.AsNoTracking().FirstOrDefaultAsync(x =>
+            x.TenantId == tenantId && x.InvestigationId == decision.InvestigationId && x.EntryId == entryId, ct);
+        if (record is null) return Results.NotFound();
+
+        await using var stream = await storage.OpenReadAsync(record.StorageKey, ct);
+        if (stream is null) return Results.NotFound();
+        await using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer, ct);
+        var bytes = buffer.ToArray();
+        var eventType = string.IsNullOrWhiteSpace(record.Sha256) ? "LegacyUnverifiedDownload" : "Downloaded";
+        if (!string.IsNullOrWhiteSpace(record.Sha256))
+        {
+            var actual = System.Security.Cryptography.SHA256.HashData(bytes);
+            var expected = Convert.FromHexString(record.Sha256);
+            if (record.SizeBytes != bytes.LongLength ||
+                !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(actual, expected))
+            {
+                db.InvestigationEvidenceCustody.Add(new InvestigationEvidenceCustody(
+                    tenantId, decision.InvestigationId, entryId, reviewerUserId, "IntegrityMismatch", http.TraceIdentifier));
+                await db.SaveChangesAsync(ct);
+                await audit.WriteAsync(tenantId, reviewerUserId, "support.investigation.hr_evidence_integrity_mismatch",
+                    "support_investigation_entry", entryId.ToString(), http.TraceIdentifier, ct);
+                return Results.Conflict(new ApiError("evidence_integrity_mismatch",
+                    "The evidence file does not match its recorded SHA-256 digest. Download was blocked.", http.TraceIdentifier));
+            }
+        }
+
+        db.InvestigationEvidenceCustody.Add(new InvestigationEvidenceCustody(
+            tenantId, decision.InvestigationId, entryId, reviewerUserId, eventType, http.TraceIdentifier));
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(tenantId, reviewerUserId, "support.investigation.hr_evidence_downloaded",
+            "support_investigation_entry", entryId.ToString(), http.TraceIdentifier, ct);
+        http.Response.Headers.CacheControl = "private, no-store";
+        http.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return Results.File(bytes, record.ContentType, record.FileName, enableRangeProcessing: false);
     }
 
     private static async Task<IResult> ListDecisions(
