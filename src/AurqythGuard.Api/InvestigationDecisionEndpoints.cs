@@ -115,7 +115,7 @@ public static class InvestigationDecisionEndpoints
         var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, decision.BranchId, ct);
         if (!scope.Allowed) return Results.NotFound();
 
-        var record = await db.InvestigationEvidenceRecords.AsNoTracking().FirstOrDefaultAsync(x =>
+        var record = await db.InvestigationEvidenceRecords.FirstOrDefaultAsync(x =>
             x.TenantId == tenantId && x.InvestigationId == decision.InvestigationId && x.EntryId == entryId, ct);
         if (record is null) return Results.NotFound();
 
@@ -132,6 +132,7 @@ public static class InvestigationDecisionEndpoints
             if (record.SizeBytes != bytes.LongLength ||
                 !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(actual, expected))
             {
+                record.MarkIntegrityMismatch();
                 db.InvestigationEvidenceCustody.Add(new InvestigationEvidenceCustody(
                     tenantId, decision.InvestigationId, entryId, reviewerUserId, "IntegrityMismatch", http.TraceIdentifier));
                 await db.SaveChangesAsync(ct);
