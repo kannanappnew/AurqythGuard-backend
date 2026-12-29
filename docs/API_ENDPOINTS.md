@@ -320,4 +320,4 @@ Document template governance: versions are immutable and sequential per tenant/c
 
 ### Security event coverage
 
-The platform security event feed receives the instrumented password/Entra login, MFA enrollment/enablement/disablement/recovery-code lifecycle, password-reset completion/denial, logout and explicit session-revocation events. Each record is privacy-minimised and correlated to the request; no secrets, codes, email addresses, reset tokens or raw IPs are exposed.
+The platform security event feed receives the instrumented password/Entra login, MFA enrollment/enablement/disablement/recovery-code lifecycle, password-reset completion/denial, customer and employee refresh-token rotation or reuse, logout and explicit session-revocation events. Each record is privacy-minimised and correlated to the request; no secrets, codes, email addresses, reset tokens or raw IPs are exposed.
