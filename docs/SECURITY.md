@@ -66,3 +66,21 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 - Employee explanation requests are visible and answerable only by the employee recorded on the request. Customer confirmations are visible and answerable only by the recorded customer.
 - Appeals must reference a finding from the same investigation and are reviewed with a recorded decision and note.
 - All records are tenant-scoped with PostgreSQL row-level security. Manager actions require branch scope and are audited; employee/customer responses are actor-owned.
+
+
+## Platform security telemetry and compliance evidence (migration 040)
+
+- Password-login and Entra-login success/denial events, MFA denial, logout and session revocation are written to a platform-only security ledger with source, outcome, severity, tenant/user identifiers where known and a correlation identifier.
+- Security event payloads are deliberately allow-listed and privacy-minimised. Passwords, refresh tokens, MFA/recovery codes, email addresses and raw client IP addresses must never be added to event details.
+- `/platform/security/events` and `/platform/security/summary` are restricted to the Entra platform-admin policy. Tenant API and notification-worker roles receive no security-event access.
+- Compliance controls are a seeded internal register. Tenant evidence is malware-scanned before storage, SHA-256 hashed and tenant/branch scoped. The tenant API can submit and read evidence but cannot change review status or delete evidence. Platform admins can review each submission once with a mandatory rationale.
+- The compliance register is not a certificate issuer, auditor attestation or proof of ISO/SOC/other regulatory certification. Framework mapping, evidence sufficiency and external independent assessment remain separate processes.
+
+## Investigation evidence custody and decisions (migration 040)
+
+- New evidence is privately stored only after file-size, media-type, file-signature and configured malware-scanner checks. SHA-256 digest and file size are persisted separately from the investigation text entry.
+- Each upload/download appends a custody event. Downloads verify the current bytes against the stored digest using fixed-time comparison; tampered or truncated evidence is blocked and logged as an integrity mismatch.
+- Pre-existing evidence is explicitly migrated as `LegacyUnverified`; no digest is fabricated or inferred from stored metadata. Re-upload is needed to establish a verified digest.
+- A finding must identify the tenant/branch-matched employee it concerns. A recommendation must reference that same employee-linked finding.
+- A separate HR reviewer must accept or reject the recommendation with a reason. The reviewer cannot be the recommender; a unique database constraint prevents multiple reviews. An investigation cannot close while any recommendation remains unreviewed.
+- Recommendations are human-reviewed governance records. They do not automatically terminate employment, impose discipline or calculate an automated fraud score.
