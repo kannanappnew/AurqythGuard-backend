@@ -7,6 +7,7 @@ using AurqythGuard.Infrastructure.Storage;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Text;
+using System.Security.Cryptography;
 
 namespace AurqythGuard.Api;
 
@@ -28,6 +29,7 @@ public static class SupportEndpoints
         api.MapPost("/support/investigations/{investigationId:guid}/entries", AddInvestigationEntry).RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigations/{investigationId:guid}/evidence", UploadInvestigationEvidence).RequireAuthorization("permission:support.investigate").DisableAntiforgery();
         api.MapGet("/support/investigations/{investigationId:guid}/evidence/{entryId:guid}", DownloadInvestigationEvidence).RequireAuthorization("permission:support.investigate");
+        api.MapGet("/support/investigations/{investigationId:guid}/evidence/{entryId:guid}/custody", ListInvestigationEvidenceCustody).RequireAuthorization("permission:support.investigate");
         api.MapPatch("/support/investigations/{investigationId:guid}/state", ChangeInvestigationState).RequireAuthorization("permission:support.investigate");
         return app;
     }
@@ -215,7 +217,25 @@ public static class SupportEndpoints
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, item.BranchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
         var entries = await db.SupportInvestigationEntries.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
-            .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.EntryType, x.Body, x.EvidenceReference, x.CreatedAt }).ToListAsync(ct);
+            .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.EntryType, x.Body, x.EvidenceReference, x.SubjectEmployeeId, x.CreatedAt }).ToListAsync(ct);
+        var evidenceRecords = await db.InvestigationEvidenceRecords.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.EntryId, x.FileName, x.ContentType, x.SizeBytes, x.Sha256, x.IntegrityStatus, x.UploadedByUserId, x.CreatedAt })
+            .ToListAsync(ct);
+        var evidenceCustody = await db.InvestigationEvidenceCustody.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.EntryId, x.ActorUserId, x.EventType, x.CorrelationId, occurredAt = x.CreatedAt })
+            .ToListAsync(ct);
+        var decisions = await db.InvestigationDecisions.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.Id, x.FindingEntryId, x.EmployeeId, x.Recommendation, x.Rationale,
+                x.RecommendedByUserId, x.CreatedAt,
+                review = db.InvestigationDecisionReviews.Where(r => r.InvestigationDecisionId == x.Id)
+                    .Select(r => new { r.Decision, r.Note, r.ReviewerUserId, r.ReviewedAt }).FirstOrDefault() })
+            .ToListAsync(ct);
         var now = DateTimeOffset.UtcNow;
         var outstandingEmployeeRequests = await db.InvestigationExplanationRequests.AsNoTracking().CountAsync(x =>
             x.TenantId == actor.TenantId && x.InvestigationId == investigationId &&
@@ -226,11 +246,16 @@ public static class SupportEndpoints
         var outstandingAppeals = await db.InvestigationAppeals.AsNoTracking().CountAsync(x =>
             x.TenantId == actor.TenantId && x.InvestigationId == investigationId &&
             x.Status == InvestigationAppealStatus.Submitted, ct);
-        return Results.Ok(new { investigation = item, entries, outstandingWork = new {
+        var outstandingDecisions = await db.InvestigationDecisions.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
+            .Where(x => !db.InvestigationDecisionReviews.Any(review => review.InvestigationDecisionId == x.Id))
+            .CountAsync(ct);
+        return Results.Ok(new { investigation = item, entries, evidenceRecords, evidenceCustody, decisions, outstandingWork = new {
             employeeExplanations = outstandingEmployeeRequests,
             customerConfirmations = outstandingCustomerConfirmations,
             appeals = outstandingAppeals,
-            total = outstandingEmployeeRequests + outstandingCustomerConfirmations + outstandingAppeals
+            decisionReviews = outstandingDecisions,
+            total = outstandingEmployeeRequests + outstandingCustomerConfirmations + outstandingAppeals + outstandingDecisions
         }});
     }
 
@@ -242,12 +267,24 @@ public static class SupportEndpoints
         if (!branchScope.Allowed) return Results.NotFound();
         if (request.EntryType == "Evidence")
             return Results.BadRequest(new ApiError("evidence_upload_required", "Create evidence entries through the authenticated evidence upload endpoint.", null));
+        Guid? subjectEmployeeId = null;
+        if (request.EntryType == "Finding")
+        {
+            if (request.SubjectEmployeeId is not Guid requestedEmployeeId)
+                return Results.BadRequest(new ApiError("finding_subject_required", "A finding must identify the employee it concerns.", http.TraceIdentifier));
+            var employee = await db.Employees.AsNoTracking().AnyAsync(x => x.Id == requestedEmployeeId &&
+                x.TenantId == investigation.TenantId && x.BranchId == investigation.BranchId, ct);
+            if (!employee) return Results.NotFound();
+            subjectEmployeeId = requestedEmployeeId;
+        }
+        else if (request.SubjectEmployeeId is not null)
+            return Results.BadRequest(new ApiError("finding_subject_not_allowed", "Only a Finding entry may have a subject employee.", http.TraceIdentifier));
         SupportInvestigationEntry entry;
-        try { entry = new SupportInvestigationEntry(investigation.TenantId, investigation.Id, actor.UserId.Value, request.EntryType, request.Body, request.EvidenceReference); }
+        try { entry = new SupportInvestigationEntry(investigation.TenantId, investigation.Id, actor.UserId.Value, request.EntryType, request.Body, request.EvidenceReference, subjectEmployeeId); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_investigation_entry", ex.Message, null)); }
         db.SupportInvestigationEntries.Add(entry); await db.SaveChangesAsync(ct);
         await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.entry_added", "support_investigation", investigation.Id.ToString(), http.TraceIdentifier, ct);
-        return Results.Created($"/api/v1/support/investigations/{investigation.Id}", new { entry.Id, entry.EntryType, entry.Body, entry.EvidenceReference, entry.CreatedAt });
+        return Results.Created($"/api/v1/support/investigations/{investigation.Id}", new { entry.Id, entry.EntryType, entry.Body, entry.EvidenceReference, entry.SubjectEmployeeId, entry.CreatedAt });
     }
 
 
@@ -299,16 +336,22 @@ public static class SupportEndpoints
         try
         {
             storageKey = await storage.SaveAsync(input, file.Length, ct);
+            var sha256 = Convert.ToHexString(SHA256.HashData(input.ToArray()));
             var reference = $"storage://{storageKey}|{contentType}|{Convert.ToBase64String(Encoding.UTF8.GetBytes(name))}";
             var body = string.IsNullOrWhiteSpace(description) ? $"Evidence uploaded: {name}" : description.Trim();
             var entry = new SupportInvestigationEntry(investigation.TenantId, investigation.Id, actor.UserId.Value, "Evidence", body, reference);
             db.SupportInvestigationEntries.Add(entry);
+            db.InvestigationEvidenceRecords.Add(new AurqythGuard.Domain.Support.InvestigationEvidenceRecord(
+                investigation.TenantId, investigation.Id, investigation.BranchId, entry.Id, actor.UserId.Value,
+                storageKey, name, contentType, file.Length, sha256));
+            db.InvestigationEvidenceCustody.Add(new AurqythGuard.Domain.Support.InvestigationEvidenceCustody(
+                investigation.TenantId, investigation.Id, entry.Id, actor.UserId.Value, "Uploaded", http.TraceIdentifier));
             await db.SaveChangesAsync(ct);
             persisted = true;
             await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.evidence_uploaded",
                 "support_investigation_entry", entry.Id.ToString(), http.TraceIdentifier, ct);
             return Results.Created($"/api/v1/support/investigations/{investigation.Id}/evidence/{entry.Id}",
-                new { entry.Id, entry.EntryType, entry.Body, fileName = name, contentType, sizeBytes = file.Length, entry.CreatedAt });
+                new { entry.Id, entry.EntryType, entry.Body, fileName = name, contentType, sizeBytes = file.Length, sha256, integrityStatus = "Verified", entry.CreatedAt });
         }
         catch
         {
@@ -334,22 +377,61 @@ public static class SupportEndpoints
             .FirstOrDefaultAsync(x => x.Id == entryId && x.TenantId == actor.TenantId &&
                 x.InvestigationId == investigationId && x.EntryType == "Evidence", ct);
         if (entry is null || string.IsNullOrWhiteSpace(entry.EvidenceReference)) return Results.NotFound();
-        var parts = entry.EvidenceReference.Split('|', 3);
-        if (parts.Length != 3 || !parts[0].StartsWith("storage://", StringComparison.Ordinal)) return Results.NotFound();
-        var storageKey = parts[0]["storage://".Length..];
-        var contentType = parts[1];
-        if (contentType is not "application/pdf" and not "image/png" and not "image/jpeg") return Results.NotFound();
-        string fileName;
-        try { fileName = Path.GetFileName(Encoding.UTF8.GetString(Convert.FromBase64String(parts[2]))); }
-        catch (FormatException) { return Results.NotFound(); }
-        if (string.IsNullOrWhiteSpace(fileName)) return Results.NotFound();
-        var stream = await storage.OpenReadAsync(storageKey, ct);
+        var record = await db.InvestigationEvidenceRecords.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId && x.EntryId == entryId, ct);
+        if (record is null) return Results.NotFound();
+        await using var stream = await storage.OpenReadAsync(record.StorageKey, ct);
         if (stream is null) return Results.NotFound();
+        await using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer, ct);
+        var bytes = buffer.ToArray();
+        var eventType = "Downloaded";
+        if (!string.IsNullOrWhiteSpace(record.Sha256))
+        {
+            var actual = SHA256.HashData(bytes);
+            var expected = Convert.FromHexString(record.Sha256);
+            if (record.SizeBytes != bytes.LongLength || !CryptographicOperations.FixedTimeEquals(actual, expected))
+            {
+                db.InvestigationEvidenceCustody.Add(new AurqythGuard.Domain.Support.InvestigationEvidenceCustody(
+                    investigation.TenantId, investigation.Id, entry.Id, actor.UserId.Value, "IntegrityMismatch", http.TraceIdentifier));
+                await db.SaveChangesAsync(ct);
+                await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.evidence_integrity_mismatch",
+                    "support_investigation_entry", entry.Id.ToString(), http.TraceIdentifier, ct);
+                return Results.Conflict(new ApiError("evidence_integrity_mismatch", "The evidence file does not match its recorded SHA-256 digest. Download was blocked.", http.TraceIdentifier));
+            }
+        }
+        else
+        {
+            eventType = "LegacyUnverifiedDownload";
+        }
+        db.InvestigationEvidenceCustody.Add(new AurqythGuard.Domain.Support.InvestigationEvidenceCustody(
+            investigation.TenantId, investigation.Id, entry.Id, actor.UserId.Value, eventType, http.TraceIdentifier));
+        await db.SaveChangesAsync(ct);
         await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.evidence_downloaded",
             "support_investigation_entry", entry.Id.ToString(), http.TraceIdentifier, ct);
         http.Response.Headers.CacheControl = "private, no-store";
         http.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return Results.File(stream, contentType, fileName, enableRangeProcessing: false);
+        return Results.File(bytes, record.ContentType, record.FileName, enableRangeProcessing: false);
+    }
+
+    private static async Task<IResult> ListInvestigationEvidenceCustody(Guid investigationId, Guid entryId,
+        AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var investigation = await db.SupportInvestigations.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == investigationId && x.TenantId == actor.TenantId, ct);
+        if (investigation is null) return Results.NotFound();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+        var exists = await db.InvestigationEvidenceRecords.AsNoTracking()
+            .AnyAsync(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId && x.EntryId == entryId, ct);
+        if (!exists) return Results.NotFound();
+        var items = await db.InvestigationEvidenceCustody.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId && x.EntryId == entryId)
+            .OrderBy(x => x.CreatedAt)
+            .Select(x => new { x.Id, x.ActorUserId, x.EventType, x.CorrelationId, x.CreatedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items });
     }
 
     private static async Task<IResult> ChangeInvestigationState(Guid investigationId, ChangeWorkflowStateRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
@@ -371,4 +453,4 @@ public sealed record AddSupportMessageRequest(string Body, bool IsInternal = fal
 public sealed record ChangeWorkflowStateRequest(string Action);
 public sealed record AssignSupportTicketRequest(Guid? UserId);
 public sealed record CreateInvestigationRequest(string Title, string Summary);
-public sealed record AddInvestigationEntryRequest(string EntryType, string Body, string? EvidenceReference = null);
+public sealed record AddInvestigationEntryRequest(string EntryType, string Body, string? EvidenceReference = null, Guid? SubjectEmployeeId = null);
