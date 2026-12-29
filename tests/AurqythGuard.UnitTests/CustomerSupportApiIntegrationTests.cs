@@ -8,7 +8,6 @@ using AurqythGuard.Domain.Customers;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using AurqythGuard.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -25,13 +24,11 @@ public sealed class CustomerSupportApiIntegrationTests : IClassFixture<WebApplic
 
     public CustomerSupportApiIntegrationTests(WebApplicationFactory<Program> factory)
     {
-        _factory = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
-            configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Jwt:SigningKey"] = SigningKey,
-                ["Jwt:Issuer"] = "AurqythGuard",
-                ["Jwt:Audience"] = "AurqythGuardClients"
-            })));
+        Environment.SetEnvironmentVariable("Jwt__SigningKey", SigningKey);
+        Environment.SetEnvironmentVariable("Jwt__Issuer", "AurqythGuard");
+        Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
+        _factory = factory;
+        using (_factory.CreateClient()) { }
         _setupConnection = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
         _runtimeConnection = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
     }
