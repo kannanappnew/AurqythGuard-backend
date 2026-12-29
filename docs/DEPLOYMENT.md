@@ -67,8 +67,7 @@ After the API is reachable through HTTPS, configure the Razorpay Test Mode webho
 2. Provision the storage account and private container before starting the API. Disable public blob access and configure the container lifecycle/soft-delete policy according to the approved retention and recovery policy. Copy the environment file and verify every production-required setting and role-specific connection string.
 3. Start PostgreSQL with `docker compose up -d postgres`; wait for its health check and confirm migrations 001–018 completed on a fresh data volume.
 4. Provision the three runtime roles and apply migrations 019–021 as described above.
-5. Apply schema migrations 022–041 in order as the schema owner; verify the employee mobile RLS policies before starting the API.
-6. Apply migrations 030–041 in numeric order as the schema owner. Verify migration 038's retention worker SELECT/DELETE policies and grants, migration 040's tenant RLS/grants, and migration 041's dedicated reviewer permission assignment.
+5. Apply schema migrations 022–041 in numeric order as the schema owner. Verify employee mobile and notification-worker RLS, document retention-worker SELECT/DELETE policies, migration 040 tenant RLS/grants, and migration 041's dedicated reviewer permission assignment before starting the API.
 7. Start the API with `docker compose up -d --build api`.
 8. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
 9. Bootstrap the first tenant owner once using the server-side enrollment key and the owner’s verified Entra tenant/object IDs; never put the enrollment key in the client app. The owner is Entra-only and has no application password.
