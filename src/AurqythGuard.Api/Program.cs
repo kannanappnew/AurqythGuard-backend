@@ -98,6 +98,7 @@ var jwt = new JwtOptions
 };
 builder.Services.AddSingleton(jwt);
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddScoped<PlatformSecurityEventWriter>();
 var authentication = builder.Services.AddAuthentication(options =>
 {
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
