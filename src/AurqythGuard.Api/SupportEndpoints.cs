@@ -199,8 +199,11 @@ public static class SupportEndpoints
         try
         {
             ticket.Transition(request.Action);
-            db.NotificationInbox.Add(new NotificationInboxItem(ticket.TenantId, ticket.RequesterUserId, null, "Support",
-                "Support ticket updated", $"Your ticket '{ticket.Subject}' is now {ticket.Status}."));
+            if (ticket.RequesterUserId is Guid requesterUserId)
+            {
+                db.NotificationInbox.Add(new NotificationInboxItem(ticket.TenantId, requesterUserId, null, "Support",
+                    "Support ticket updated", $"Your ticket '{ticket.Subject}' is now {ticket.Status}."));
+            }
             await db.SaveChangesAsync(ct);
         }
         catch (InvalidOperationException ex) { return Results.Conflict(new ApiError("invalid_ticket_transition", ex.Message, null)); }
