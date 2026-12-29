@@ -308,9 +308,11 @@ jobs:
             test "$rls" = "t"
           done
           app_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_announcements' AND policyname='platform_announcements_tenant_read' AND roles::text LIKE '%aurqythguard_app%'")
-          ack_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_announcement_acknowledgements' AND policyname='platform_announcement_ack_tenant_insert' AND roles::text LIKE '%aurqythguard_app%'")
+          ack_read_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_announcement_acknowledgements' AND policyname='platform_announcement_ack_tenant_read' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.user_id%'")
+          ack_insert_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='platform_announcement_acknowledgements' AND policyname='platform_announcement_ack_tenant_insert' AND roles::text LIKE '%aurqythguard_app%' AND with_check LIKE '%app.user_id%'")
           test "$app_policy" = "1"
-          test "$ack_policy" = "1"
+          test "$ack_read_policy" = "1"
+          test "$ack_insert_policy" = "1"
           app_write=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.platform_announcements','INSERT,UPDATE,DELETE')")
           test "$app_write" = "f"
 
