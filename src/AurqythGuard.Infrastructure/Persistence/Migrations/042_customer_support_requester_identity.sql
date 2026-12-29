@@ -24,6 +24,19 @@ CREATE INDEX IF NOT EXISTS ix_support_tickets_tenant_customer_requester
     ON public.support_tickets (tenant_id, requester_customer_id, created_at DESC)
     WHERE requester_customer_id IS NOT NULL;
 
+DO $
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ck_support_ticket_customer_has_no_employee'
+          AND conrelid = 'public.support_tickets'::regclass
+    ) THEN
+        ALTER TABLE public.support_tickets
+            ADD CONSTRAINT ck_support_ticket_customer_has_no_employee
+            CHECK (requester_customer_id IS NULL OR requester_employee_id IS NULL);
+    END IF;
+END $;
+
 ALTER TABLE public.support_ticket_messages
     ALTER COLUMN author_user_id DROP NOT NULL;
 
@@ -47,3 +60,16 @@ END $$;
 CREATE INDEX IF NOT EXISTS ix_support_messages_tenant_customer_author
     ON public.support_ticket_messages (tenant_id, author_customer_id, created_at DESC)
     WHERE author_customer_id IS NOT NULL;
+
+DO $
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ck_support_message_customer_not_internal'
+          AND conrelid = 'public.support_ticket_messages'::regclass
+    ) THEN
+        ALTER TABLE public.support_ticket_messages
+            ADD CONSTRAINT ck_support_message_customer_not_internal
+            CHECK (author_customer_id IS NULL OR NOT is_internal);
+    END IF;
+END $;
