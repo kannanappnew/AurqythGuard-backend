@@ -182,6 +182,22 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("independent_review_required", await selfReview.Content.ReadAsStringAsync());
             }
 
+            // HR-only users can discover pending work without receiving investigation read permission.
+            using (var pendingQueue = await hrClient.GetAsync("/api/v1/support/investigation-decisions/pending"))
+            {
+                var queueBody = await pendingQueue.Content.ReadAsStringAsync();
+                Assert.True(pendingQueue.StatusCode == HttpStatusCode.OK,
+                    $"HR pending-review queue returned {(int)pendingQueue.StatusCode}: {queueBody}");
+                Assert.Contains(decisionId.ToString(), queueBody);
+                Assert.Contains("Attendance investigation", queueBody);
+                Assert.Contains("The recorded attendance entry conflicts", queueBody);
+            }
+
+            using var investigatorWithoutHr = CreateClientFor(investigator, tenant.Id, investigatorEmployee.Id,
+                "support.investigate", "branch.access.all");
+            using (var forbiddenQueue = await investigatorWithoutHr.GetAsync("/api/v1/support/investigation-decisions/pending"))
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenQueue.StatusCode);
+
             // The HR reviewer intentionally has hr.manage but no support.investigate claim.
             using (var hrReview = await hrClient.PostAsJsonAsync(
                 $"/api/v1/support/investigation-decisions/{decisionId}/review",
