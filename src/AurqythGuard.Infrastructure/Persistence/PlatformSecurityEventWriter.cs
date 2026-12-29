@@ -1,5 +1,6 @@
 using AurqythGuard.Domain.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace AurqythGuard.Infrastructure.Persistence;
 
