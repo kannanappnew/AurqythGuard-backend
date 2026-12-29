@@ -322,3 +322,9 @@ Document template governance: versions are immutable and sequential per tenant/c
 ### Security event coverage
 
 The platform security event feed receives the instrumented password/Entra login, MFA enrollment/enablement/disablement/recovery-code lifecycle, password-reset completion/denial, customer and employee refresh-token rotation or reuse, logout and explicit session-revocation events. Each record is privacy-minimised and correlated to the request; no secrets, codes, email addresses, reset tokens or raw IPs are exposed.
+
+
+### HR-only pending investigation decision review
+
+- `GET /api/v1/support/investigation-decisions/pending` — requires `hr.manage`; returns only outstanding recommendations from branches within the reviewer's authorized scope and excludes the current reviewer's own recommendations. Results include investigation title, subject employee, finding, proposed recommendation, rationale and recommender identifier. It does not grant investigation evidence access.
+- `POST /api/v1/support/investigation-decisions/{decisionId}/review` — requires `hr.manage`; validates the same tenant and branch scope, prevents self-review and stores one immutable accept/reject review with a mandatory rationale.
