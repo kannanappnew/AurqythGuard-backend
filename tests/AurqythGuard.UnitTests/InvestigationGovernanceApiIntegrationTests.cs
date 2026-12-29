@@ -151,11 +151,20 @@ public sealed class InvestigationGovernanceApiIntegrationTests : IClassFixture<W
                 Assert.Contains("IntegrityMismatch", await custodyAfterTamper.Content.ReadAsStringAsync());
             }
 
-            await using (var mismatchCheck = new AppDbContext(setupOptions))
+            await using (var immutableEvidenceCheck = new AppDbContext(setupOptions))
             {
-                var evidence = await mismatchCheck.InvestigationEvidenceRecords.IgnoreQueryFilters()
+                var evidence = await immutableEvidenceCheck.InvestigationEvidenceRecords.IgnoreQueryFilters()
                     .SingleAsync(x => x.EntryId == evidenceEntryId && x.InvestigationId == investigation.Id);
-                Assert.Equal("IntegrityMismatch", evidence.IntegrityStatus);
+                Assert.Equal("Verified", evidence.IntegrityStatus);
+                Assert.True(await immutableEvidenceCheck.InvestigationEvidenceCustody.IgnoreQueryFilters()
+                    .AnyAsync(x => x.EntryId == evidenceEntryId && x.EventType == "IntegrityMismatch"));
+            }
+
+            using (var detailAfterTamper = await investigatorClient.GetAsync(
+                $"/api/v1/support/investigations/{investigation.Id}"))
+            {
+                Assert.Equal(HttpStatusCode.OK, detailAfterTamper.StatusCode);
+                Assert.Contains("IntegrityMismatch", await detailAfterTamper.Content.ReadAsStringAsync());
             }
 
             using (var cleanEvidenceForm = new MultipartFormDataContent())
