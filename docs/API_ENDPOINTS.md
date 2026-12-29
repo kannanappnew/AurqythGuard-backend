@@ -298,6 +298,7 @@ Document template governance: versions are immutable and sequential per tenant/c
 | Platform security telemetry | GET | /platform/security/events | platform-admin; filters eventType, outcome, severity, source, tenantId, entraObjectId, from/to; paginated, max 100 per page |
 | Platform security telemetry | GET | /platform/security/summary | platform-admin; 90-day maximum range; totals, outcomes, event types and daily counts |
 | Compliance control catalogue | GET | /compliance/controls | documents.read; active internal control catalogue |
+| Compliance branch picker | GET | /compliance/branches | documents.read; returns only active branches within the caller's branch-access scope |
 | Compliance evidence | GET/POST | /compliance/evidence | documents.read / documents.manage; tenant/branch scoped listing and scanned PDF/PNG/JPEG submission, maximum 25 MB |
 | Compliance evidence | GET | /compliance/evidence/{evidenceId}/download | documents.read; tenant/branch authorization and SHA-256 verification |
 | Platform control catalogue | GET/POST | /platform/compliance/controls | platform-admin; create internal controls |
