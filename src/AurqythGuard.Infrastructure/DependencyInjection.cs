@@ -1,5 +1,4 @@
 using AurqythGuard.Application.Abstractions;
-using AurqythGuard.Api;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Infrastructure.Notifications;
@@ -47,7 +46,6 @@ public static class DependencyInjection
         services.AddScoped<ITokenService, TokenService>();
         services.AddScoped<SessionService>();
         services.AddScoped<AuditWriter>();
-        services.AddScoped<PlatformSecurityEventWriter>();
         var documentProvider = configuration["Documents:Provider"] ?? "local";
         if (string.Equals(documentProvider, "azure", StringComparison.OrdinalIgnoreCase))
         {
