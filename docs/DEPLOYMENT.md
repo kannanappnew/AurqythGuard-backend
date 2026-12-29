@@ -51,6 +51,17 @@ After PostgreSQL initializes:
 
 Never run migrations 019–021 as the runtime application roles. Do not FORCE RLS: the narrowly scoped pre-authentication SECURITY DEFINER lookup functions rely on their controlled owner and pinned search_path. The custom `app.tenant_id` GUC is a tenant filter, not a defense against arbitrary SQL execution that can set custom GUC values; parameterization, authorization and least-privilege roles remain mandatory.
 
+## Razorpay Test Mode
+
+Razorpay checkout and signed webhook reconciliation are implemented in the API. The Docker Compose service accepts these optional server-only settings:
+- `Razorpay__KeyId`
+- `Razorpay__KeySecret`
+- `Razorpay__WebhookSecret`
+
+Keep the values in the host secret manager or a host-only `.env` file. The repository example intentionally leaves them blank. Never put payment secrets in frontend environment variables, `VITE_*` values, source control, browser storage or logs. Without the three values the payment integration remains unavailable; the API must not fabricate successful payments.
+
+After the API is reachable through HTTPS, configure the Razorpay Test Mode webhook at `https://YOUR-API-DOMAIN/api/v1/webhooks/razorpay` for `payment.captured`, `payment.failed` and `order.paid`, using the exact configured webhook secret. Run and record successful capture, failed payment, duplicate event, mismatched order/amount/currency and replay scenarios before release approval. The implemented provider flow currently supports INR. Do not switch to Live Mode until Test Mode staging acceptance is signed off.
+
 ## First deployment
 1. Provision host, private network, TLS proxy, PostgreSQL backups and encrypted persistent volumes. Enable a managed identity for the API workload and grant it `Storage Blob Data Contributor` scoped only to the employee-document container.
 2. Provision the storage account and private container before starting the API. Disable public blob access and configure the container lifecycle/soft-delete policy according to the approved retention and recovery policy. Copy the environment file and verify every production-required setting and role-specific connection string.
