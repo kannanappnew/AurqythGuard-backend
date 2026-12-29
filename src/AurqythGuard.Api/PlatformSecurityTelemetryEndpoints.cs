@@ -54,15 +54,8 @@ public static class PlatformSecurityTelemetryEndpoints
             .Skip((number - 1) * size).Take(size)
             .Select(x => new
             {
-                x.Id,
-                x.TenantId,
-                x.UserId,
-                x.EventType,
-                x.Outcome,
-                x.ClientType,
-                x.UserAgent,
-                x.CorrelationId,
-                x.OccurredAt
+                x.Id, x.TenantId, x.UserId, x.EventType, x.Outcome,
+                x.ClientType, x.UserAgent, x.CorrelationId, x.OccurredAt
             }).ToListAsync(ct);
         return Results.Ok(new { from = range.Start, to = range.End, page = number, pageSize = size, total, items });
     }
